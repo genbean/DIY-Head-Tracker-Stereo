@@ -4,6 +4,7 @@
 mod calibration_ui;
 mod settings_ui;
 mod tracking_ui;
+mod ui_kit;
 mod view;
 
 use eframe::egui::{self, Color32, RichText};
@@ -64,6 +65,7 @@ impl App {
         stereo_headtracker::hotkey::start(move || ctx2.request_repaint());
         let handle = pipeline::spawn(settings.clone(), Box::new(move || ctx.request_repaint()));
         cc.egui_ctx.set_theme(egui::Theme::Dark);
+        ui_kit::apply_style(&cc.egui_ctx);
         App {
             handle,
             applied: settings.clone(),
@@ -203,12 +205,8 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
             Tab::Tracking => tracking_ui::show(self, ui),
             Tab::Calibration => calibration_ui::show(self, ui),
-            Tab::Settings => {
-                egui::ScrollArea::vertical().show(ui, |ui| settings_ui::show(self, ui));
-            }
-            Tab::Help => {
-                egui::ScrollArea::vertical().show(ui, |ui| settings_ui::help(ui));
-            }
+            Tab::Settings => settings_ui::show(self, ui),
+            Tab::Help => settings_ui::help(ui),
         });
         self.sync_settings();
         self.run_shots(ui.ctx());

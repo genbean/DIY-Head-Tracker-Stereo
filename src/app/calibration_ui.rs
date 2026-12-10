@@ -1,5 +1,6 @@
 //! Calibration wizard: print the board, capture poses, solve, save.
 
+use crate::ui_kit::{card, form, hint, row, SIDE_LABEL_W};
 use crate::view::{dot, line};
 use crate::App;
 use eframe::egui::{self, Color32, RichText};
@@ -35,8 +36,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let sh = sh.lock().unwrap();
     app.views.update(ui.ctx(), &sh);
 
-    egui::Panel::right("calib_side").default_size(380.0).size_range(300.0..=460.0).show(ui, |ui| {
-        egui::ScrollArea::vertical().show(ui, |ui| steps(app, ui, &sh));
+    egui::Panel::right("calib_side").default_size(400.0).size_range(320.0..=500.0).show(ui, |ui| {
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| steps(app, ui, &sh));
     });
 
     egui::CentralPanel::default().show(ui, |ui| central(app, ui, &sh));
@@ -99,11 +100,16 @@ fn central(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
     });
 }
 
+fn wrapped(ui: &mut egui::Ui, text: &str) {
+    ui.add(egui::Label::new(text).wrap());
+}
+
 fn steps(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
-    ui.heading("1. Print the board");
-    ui.label("A 10 × 7 checkerboard with 25 mm squares. Print it at 100 % (\"Actual size\"), then glue it flat to stiff card or foam board.");
-    ui.horizontal_wrapped(|ui| {
-        match boards_dir(&app.settings.board) {
+    ui.add_space(8.0);
+    card(ui, "1.  Print the board", |ui| {
+        wrapped(ui, "A 10 × 7 checkerboard with 25 mm squares. Print it at 100 % (\"Actual size\"), then glue it flat to stiff card or foam board.");
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| match boards_dir(&app.settings.board) {
             Ok(d) => {
                 let tag = format!("{}x{}_25mm", app.settings.board.cols, app.settings.board.rows);
                 if ui.button("Open A4 PDF").clicked() {
@@ -119,109 +125,102 @@ fn steps(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
             Err(e) => {
                 ui.label(format!("Could not write the board files: {e:#}"));
             }
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.label("Measured square size:");
-        ui.add(egui::DragValue::new(&mut app.settings.board.square_mm).range(5.0..=100.0).speed(0.01).suffix(" mm").max_decimals(2));
-    });
-    ui.label(RichText::new("Measure 10 squares along the long side with a ruler and divide by 10. This sets the scale of every distance.").weak());
-
-    ui.separator();
-    ui.heading("2. Capture board poses");
-    ui.label("Hold the board 40–90 cm from the camera so it is fully visible in both lenses. Move it to every part of the image and tilt it about 30° up, down, left and right. Each time you hold it still for half a second, a pose is captured.");
-    ui.horizontal(|ui| {
-        let mut auto = sh.calib.auto;
-        if ui.checkbox(&mut auto, "Capture automatically").changed() {
-            app.send(Cmd::CalibSetAuto(auto));
-        }
-        if ui.button("Capture now").clicked() {
-            app.send(Cmd::CalibCapture);
-        }
-    });
-    ui.horizontal(|ui| {
-        let n = sh.calib.captures;
-        let col = if n >= 15 { Color32::from_rgb(90, 230, 120) } else if n >= 8 { Color32::YELLOW } else { Color32::WHITE };
-        ui.label(RichText::new(format!("{n} poses captured")).strong().color(col));
-        ui.label(RichText::new("(aim for 20; at least 8)").weak());
-    });
-    ui.horizontal(|ui| {
-        if ui.button("Undo last").clicked() {
-            app.send(Cmd::CalibUndo);
-        }
-        if ui.button("Clear all").clicked() {
-            app.send(Cmd::CalibClear);
-        }
-    });
-    ui.label(RichText::new("Blue outlines on the left image show where you have captured. Fill the corners too: that is where lens distortion is strongest.").weak());
-
-    ui.separator();
-    ui.heading("3. Calibrate");
-    ui.add_enabled_ui(sh.calib.captures >= 8 && !sh.calib.running, |ui| {
-        if ui.button(RichText::new("Run calibration").strong()).clicked() {
-            app.send(Cmd::CalibRun);
-        }
-    });
-    if sh.calib.running {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label("Solving...");
         });
-    }
-    if !sh.calib.message.is_empty() {
-        ui.label(&sh.calib.message);
-    }
-    if let Some(o) = &sh.calib.result {
+        ui.add_space(4.0);
+        form(ui, "board", SIDE_LABEL_W, |ui| {
+            row(ui, "Measured square size", |ui| {
+                ui.add(egui::DragValue::new(&mut app.settings.board.square_mm).range(5.0..=100.0).speed(0.01).suffix(" mm").max_decimals(2));
+            });
+        });
+        hint(ui, "Measure 10 squares along the long side with a ruler and divide by 10. This sets the scale of every distance.");
+    });
+
+    card(ui, "2.  Capture board poses", |ui| {
+        wrapped(ui, "Hold the board 40–90 cm from the camera so it is fully visible in both lenses. Move it to every part of the image and tilt it about 30° up, down, left and right. Each time you hold it still for half a second, a pose is captured.");
+        ui.add_space(4.0);
+        let n = sh.calib.captures;
+        let col = if n >= 15 { Color32::from_rgb(90, 230, 120) } else if n >= 8 { Color32::YELLOW } else { ui.visuals().strong_text_color() };
+        form(ui, "capture", SIDE_LABEL_W, |ui| {
+            row(ui, "Poses captured", |ui| {
+                ui.label(RichText::new(n.to_string()).strong().size(16.0).color(col));
+                ui.label(RichText::new("aim for 20, at least 8").weak());
+            });
+            row(ui, "Capture", |ui| {
+                let mut auto = sh.calib.auto;
+                if ui.checkbox(&mut auto, "Automatic").changed() {
+                    app.send(Cmd::CalibSetAuto(auto));
+                }
+                if ui.button("Capture now").clicked() {
+                    app.send(Cmd::CalibCapture);
+                }
+            });
+            row(ui, "", |ui| {
+                if ui.button("Undo last").clicked() {
+                    app.send(Cmd::CalibUndo);
+                }
+                if ui.button("Clear all").clicked() {
+                    app.send(Cmd::CalibClear);
+                }
+            });
+        });
+        hint(ui, "Blue outlines on the left image show where you have captured. Fill the corners too: that is where lens distortion is strongest.");
+    });
+
+    card(ui, "3.  Calibrate", |ui| {
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(sh.calib.captures >= 8 && !sh.calib.running, |ui| {
+                if ui.button(RichText::new("Run calibration").strong()).clicked() {
+                    app.send(Cmd::CalibRun);
+                }
+            });
+            if sh.calib.running {
+                ui.spinner();
+                ui.label("Solving...");
+            }
+        });
+        if !sh.calib.message.is_empty() {
+            wrapped(ui, &sh.calib.message);
+        }
+        let Some(o) = &sh.calib.result else { return };
         let c = &o.calib;
         let good = |v: f64| if v < 0.3 { Color32::from_rgb(90, 230, 120) } else if v < 0.6 { Color32::YELLOW } else { Color32::from_rgb(255, 110, 90) };
-        egui::Grid::new("calres").num_columns(2).striped(true).show(ui, |ui| {
-            ui.label("Reprojection error (RMS)");
-            ui.label(RichText::new(format!("{:.3} px", c.rms)).strong().color(good(c.rms)));
-            ui.end_row();
-            ui.label("  left / right lens");
-            ui.label(format!("{:.3} / {:.3} px", c.rms_left, c.rms_right));
-            ui.end_row();
-            ui.label("Baseline (lens spacing)");
-            ui.label(format!("{:.2} mm", c.baseline_mm()));
-            ui.end_row();
-            ui.label("Focal length L / R");
-            ui.label(format!("{:.1} / {:.1} px", c.left.f(), c.right.f()));
-            ui.end_row();
+        ui.add_space(6.0);
+        form(ui, "calres", SIDE_LABEL_W, |ui| {
+            row(ui, "Reprojection error", |ui| {
+                ui.label(RichText::new(format!("{:.3} px", c.rms)).strong().color(good(c.rms)));
+                ui.label(RichText::new(format!("L {:.3} / R {:.3}", c.rms_left, c.rms_right)).weak());
+            });
+            row(ui, "Lens spacing", |ui| ui.label(format!("{:.2} mm", c.baseline_mm())));
+            row(ui, "Focal length L / R", |ui| ui.label(format!("{:.1} / {:.1} px", c.left.f(), c.right.f())));
             let hfov = 2.0 * (c.width as f64 / 2.0 / c.left.fx).atan().to_degrees();
-            ui.label("Horizontal field of view");
-            ui.label(format!("{hfov:.1}°"));
-            ui.end_row();
-            ui.label("Principal point L");
-            ui.label(format!("{:.1}, {:.1}", c.left.cx, c.left.cy));
-            ui.end_row();
-            ui.label("Distortion k1, k2 (L)");
-            ui.label(format!("{:.4}, {:.4}", c.left.dist[0], c.left.dist[1]));
-            ui.end_row();
-            ui.label("Poses used");
-            ui.label(format!("{} of {}", c.views, o.per_view_rms.len()));
-            ui.end_row();
+            row(ui, "Field of view", |ui| ui.label(format!("{hfov:.1}°")));
+            row(ui, "Principal point L", |ui| ui.label(format!("{:.1}, {:.1}", c.left.cx, c.left.cy)));
+            row(ui, "Distortion k1, k2 L", |ui| ui.label(format!("{:.4}, {:.4}", c.left.dist[0], c.left.dist[1])));
+            row(ui, "Poses used", |ui| ui.label(format!("{} of {}", c.views, o.per_view_rms.len())));
         });
-        ui.label("Error per pose:");
+        ui.add_space(6.0);
+        ui.label(RichText::new("Error per pose").weak());
         let maxv = o.per_view_rms.iter().copied().filter(|v| v.is_finite()).fold(0.5, f64::max);
         for (k, v) in o.per_view_rms.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("{:>2}", k + 1)).monospace());
                 if v.is_finite() {
-                    ui.add(egui::ProgressBar::new((v / maxv) as f32).desired_width(180.0).fill(good(*v)).text(format!("{v:.2} px")));
+                    let w = ui.available_width();
+                    ui.add(egui::ProgressBar::new((v / maxv) as f32).desired_width(w).fill(good(*v)).text(format!("{v:.2} px")));
                 } else {
                     ui.label(RichText::new("dropped (outlier)").weak());
                 }
             });
         }
         for w in &o.warnings {
-            ui.label(RichText::new(format!("Warning: {w}")).color(Color32::from_rgb(255, 190, 90)));
+            ui.add(egui::Label::new(RichText::new(format!("Warning: {w}")).color(Color32::from_rgb(255, 190, 90))).wrap());
         }
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         if ui.button(RichText::new("Save calibration").strong().size(16.0)).clicked() {
             app.send(Cmd::CalibSave);
         }
-        ui.label(RichText::new(format!("Saved to {}", settings::calibration_path().display())).weak());
-    }
-    ui.separator();
-    ui.label(RichText::new(&sh.calibration_summary).weak());
+        hint(ui, format!("Saved to {}", settings::calibration_path().display()));
+    });
+
+    card(ui, "", |ui| hint(ui, &sh.calibration_summary));
 }

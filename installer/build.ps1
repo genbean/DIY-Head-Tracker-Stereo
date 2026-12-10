@@ -1,0 +1,72 @@
+# Builds the release, stages every file the program needs, and compiles the installer.
+#   powershell -ExecutionPolicy Bypass -File installer\build.ps1
+# Output: dist\StereoHeadTracker-Setup-<version>.exe and dist\StereoHeadTracker-<version>-portable.zip
+# Needs: Rust (MSVC), Visual Studio Build Tools (for the VC++ runtime files), Inno Setup 6.
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot -Parent
+Set-Location $root
+
+$version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+Write-Host "Stereo Head Tracker $version"
+
+# 1. build
+cargo build --release --bin StereoHeadTracker --bin make_boards
+if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
+$rel = Join-Path $root 'target\release'
+
+# 2. stage
+$dist = Join-Path $root 'dist'
+$stage = Join-Path $dist 'stage'
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+New-Item -ItemType Directory -Force $stage, "$stage\models", "$stage\licenses" | Out-Null
+Copy-Item "$rel\StereoHeadTracker.exe", "$rel\DirectML.dll" $stage
+
+# Visual C++ runtime, app-local
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+$crt = $null
+if (Test-Path $vswhere) {
+    $vs = & $vswhere -latest -products * -property installationPath
+    $crt = Get-ChildItem -Path (Join-Path $vs 'VC\Redist\MSVC') -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending |
+        ForEach-Object { Get-ChildItem -Path (Join-Path $_.FullName 'x64') -Directory -Filter 'Microsoft.VC14*.CRT' -ErrorAction SilentlyContinue } |
+        Select-Object -First 1
+}
+if (-not $crt) { throw 'Visual C++ redistributable files not found (install Visual Studio Build Tools)' }
+foreach ($f in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'msvcp140_1.dll') {
+    Copy-Item (Join-Path $crt.FullName $f) $stage
+}
+Write-Host "VC++ runtime from $($crt.FullName)"
+
+# models, checked against SHA256SUMS
+Copy-Item models\*.onnx, models\README.md, models\SHA256SUMS "$stage\models"
+foreach ($line in Get-Content models\SHA256SUMS) {
+    if ($line -match '^([0-9a-f]{64})\s+\*?(.+)$') {
+        $h = (Get-FileHash -Algorithm SHA256 (Join-Path "$stage\models" $Matches[2])).Hash.ToLower()
+        if ($h -ne $Matches[1]) { throw "checksum mismatch: $($Matches[2])" }
+    }
+}
+Write-Host 'models verified'
+
+# printable boards, licences, readme
+& "$rel\make_boards.exe" "$stage\boards"
+if ($LASTEXITCODE -ne 0) { throw 'make_boards failed' }
+Copy-Item installer\licenses\* "$stage\licenses"
+Copy-Item installer\README.txt $stage
+
+# 3. installer
+$iscc = @(
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+    (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) not found' }
+& $iscc "/DAppVersion=$version" "/DStageDir=$stage" (Join-Path $root 'installer\StereoHeadTracker.iss')
+if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
+
+# 4. portable zip
+$zip = Join-Path $dist "StereoHeadTracker-$version-portable.zip"
+if (Test-Path $zip) { Remove-Item -Force $zip }
+Compress-Archive -Path "$stage\*" -DestinationPath $zip
+
+Get-ChildItem $dist -File | Select-Object Name, @{ n = 'MB'; e = { [math]::Round($_.Length / 1MB, 1) } }

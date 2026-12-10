@@ -1,0 +1,7 @@
+/target
+/testdata/downloads
+/reports/landmark_test/*/frames
+__pycache__/
+/testdata/synthetic
+/dist
+.claude/settings.local.json

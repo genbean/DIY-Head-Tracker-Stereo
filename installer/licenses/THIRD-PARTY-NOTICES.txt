@@ -1,0 +1,25 @@
+Stereo Head Tracker - third-party components shipped with this program
+=======================================================================
+
+Face models (models\*.onnx)
+  Google MediaPipe Face Detection (BlazeFace short range) and Face Landmarker v2.
+  Copyright Google LLC. Licensed under the Apache License, Version 2.0
+  (see LICENSE-Apache-2.0.txt). ONNX conversion from github.com/yakhyo/mediapipe-face-mesh-onnx,
+  also Apache-2.0. Provenance and checksums: models\README.md and models\SHA256SUMS.
+
+ONNX Runtime (linked into StereoHeadTracker.exe)
+  Copyright (c) Microsoft Corporation. Licensed under the MIT License (see LICENSE-MIT-onnxruntime.txt).
+  Used through the Rust crate "ort" by pyke.io (MIT OR Apache-2.0).
+
+DirectML.dll
+  Microsoft DirectML Redistributable Library 1.15.4. Copyright (c) Microsoft Corporation.
+  Redistributed under the Microsoft DirectML license terms that accompany the
+  Microsoft.AI.DirectML package (https://www.nuget.org/packages/Microsoft.AI.DirectML).
+
+vcruntime140.dll, vcruntime140_1.dll, msvcp140.dll, msvcp140_1.dll
+  Microsoft Visual C++ Redistributable runtime, deployed app-local as permitted by the
+  Visual Studio redistribution terms. Copyright (c) Microsoft Corporation.
+
+Rust crates compiled into StereoHeadTracker.exe
+  Including egui/eframe, egui_plot, nalgebra, serde, image, zune-jpeg and windows-rs, under
+  MIT and/or Apache-2.0 licences (see LICENSE-Apache-2.0.txt for the Apache text).

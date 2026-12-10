@@ -1,0 +1,236 @@
+//! Stereo calibration: board, detector, solver, and the saved calibration file.
+
+pub mod board;
+pub mod detect;
+pub mod solve;
+
+pub use board::BoardSpec;
+pub use detect::{detect, find_xcorners, Corners};
+pub use solve::{calibrate_stereo, DistModel, StereoResult};
+
+use crate::geom::{Intrinsics, Pose};
+use nalgebra::{Rotation3, Vector3};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// What is saved to %APPDATA%\StereoHeadTracker\calibration.json.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StereoCalibration {
+    /// Size of one lens image the calibration was made at.
+    pub width: u32,
+    pub height: u32,
+    pub left: Intrinsics,
+    pub right: Intrinsics,
+    /// Right camera from left camera, rotation vector (radians).
+    pub rvec: [f64; 3],
+    /// Right camera from left camera, translation (mm).
+    pub tvec: [f64; 3],
+    pub rms_left: f64,
+    pub rms_right: f64,
+    pub rms: f64,
+    pub views: usize,
+    pub board: BoardSpec,
+    /// Seconds since 1970.
+    pub created_unix: u64,
+    /// True for the built-in guess used before the first calibration.
+    #[serde(default)]
+    pub nominal: bool,
+}
+
+impl StereoCalibration {
+    pub fn from_result(r: &StereoResult, width: u32, height: u32, board: BoardSpec) -> StereoCalibration {
+        let p = r.right_from_left.to_params();
+        StereoCalibration {
+            width,
+            height,
+            left: r.left,
+            right: r.right,
+            rvec: [p[0], p[1], p[2]],
+            tvec: [p[3], p[4], p[5]],
+            rms_left: r.rms_left,
+            rms_right: r.rms_right,
+            rms: r.rms,
+            views: r.used_views,
+            board,
+            created_unix: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+            nominal: false,
+        }
+    }
+
+    /// A rough stand-in so tracking can be tried before calibrating: no distortion, the
+    /// given field of view, lenses `baseline_mm` apart and parallel.
+    pub fn nominal(width: u32, height: u32, hfov_deg: f64, baseline_mm: f64) -> StereoCalibration {
+        let k = Intrinsics::nominal(width, height, hfov_deg);
+        StereoCalibration {
+            width,
+            height,
+            left: k,
+            right: k,
+            rvec: [0.0; 3],
+            // the right camera sits at +x in the left camera's frame, so X_right = X_left - b
+            tvec: [-baseline_mm, 0.0, 0.0],
+            rms_left: f64::NAN,
+            rms_right: f64::NAN,
+            rms: f64::NAN,
+            views: 0,
+            board: BoardSpec::default(),
+            created_unix: 0,
+            nominal: true,
+        }
+    }
+
+    pub fn right_from_left(&self) -> Pose {
+        Pose { r: Rotation3::from_scaled_axis(Vector3::from(self.rvec)), t: Vector3::from(self.tvec) }
+    }
+
+    pub fn baseline_mm(&self) -> f64 {
+        Vector3::from(self.tvec).norm()
+    }
+
+    /// The same calibration for images scaled by `s` (e.g. 0.5 for half resolution).
+    pub fn scaled(&self, width: u32, height: u32) -> StereoCalibration {
+        let sx = width as f64 / self.width as f64;
+        let sy = height as f64 / self.height as f64;
+        let sc = |k: &Intrinsics| Intrinsics { fx: k.fx * sx, fy: k.fy * sy, cx: k.cx * sx, cy: k.cy * sy, dist: k.dist };
+        StereoCalibration { width, height, left: sc(&self.left), right: sc(&self.right), ..self.clone() }
+    }
+
+    pub fn load(path: &Path) -> anyhow::Result<StereoCalibration> {
+        Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+    }
+
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(path, serde_json::to_string_pretty(self)?)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture::GrayImage;
+
+    fn lcg(seed: &mut u64) -> f64 {
+        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((*seed >> 11) as f64) / ((1u64 << 53) as f64)
+    }
+
+    fn noisy(mut img: GrayImage, sigma: f64, seed: &mut u64) -> GrayImage {
+        for v in img.data.iter_mut() {
+            // sum of uniforms ~ gaussian
+            let n: f64 = (0..4).map(|_| lcg(seed)).sum::<f64>() - 2.0;
+            *v = (*v as f64 + n * sigma * 1.732).round().clamp(0.0, 255.0) as u8;
+        }
+        img
+    }
+
+    fn truth() -> (Intrinsics, Intrinsics, Pose) {
+        let kl = Intrinsics { fx: 760.0, fy: 762.0, cx: 322.0, cy: 236.0, dist: [-0.12, 0.05, 0.0005, -0.0004, 0.0] };
+        let kr = Intrinsics { fx: 765.0, fy: 766.0, cx: 318.0, cy: 242.0, dist: [-0.10, 0.03, -0.0003, 0.0006, 0.0] };
+        let rel = Pose::from_params(&[0.004, -0.01, 0.003, -64.2, 0.4, 0.8]);
+        (kl, kr, rel)
+    }
+
+    /// Board poses (board -> left camera) spread around like a user would hold it.
+    fn board_poses(spec: &BoardSpec, n: usize) -> Vec<Pose> {
+        let (bw, bh) = (spec.cols as f64 * spec.square_mm, spec.rows as f64 * spec.square_mm);
+        let mut seed = 7u64;
+        (0..n)
+            .map(|_| {
+                let rx = (lcg(&mut seed) - 0.5) * 0.8;
+                let ry = (lcg(&mut seed) - 0.5) * 0.8;
+                let rz = (lcg(&mut seed) - 0.5) * 0.6;
+                let z = 520.0 + lcg(&mut seed) * 280.0;
+                let x = (lcg(&mut seed) - 0.5) * 0.25 * z + 32.0;
+                let y = (lcg(&mut seed) - 0.5) * 0.18 * z;
+                let r = Rotation3::from_scaled_axis(Vector3::new(rx, ry, rz));
+                // rotate about the board centre
+                let c = Vector3::new(bw / 2.0, bh / 2.0, 0.0);
+                Pose { r, t: Vector3::new(x, y, z) - r * c }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn detector_finds_board_in_order() {
+        let spec = BoardSpec::default();
+        let (kl, _, _) = truth();
+        let obj = spec.object_points();
+        let mut seed = 3u64;
+        let mut found = 0;
+        let mut max_err: f64 = 0.0;
+        let poses = board_poses(&spec, 8);
+        for pose in &poses {
+            let img = noisy(spec.render(&kl, pose, 640, 480, 110.0), 2.0, &mut seed);
+            let Some(c) = detect(&img, &spec) else { continue };
+            found += 1;
+            assert_eq!(c.len(), obj.len());
+            for (p, q) in obj.iter().zip(&c) {
+                let (u, v) = kl.project(&pose.apply(p)).unwrap();
+                max_err = max_err.max(((u - q[0]).powi(2) + (v - q[1]).powi(2)).sqrt());
+            }
+        }
+        assert!(found >= 7, "found {found} of 8");
+        assert!(max_err < 0.35, "max corner error {max_err} px");
+    }
+
+    #[test]
+    fn detector_handles_upside_down_board() {
+        let spec = BoardSpec::default();
+        let (kl, _, _) = truth();
+        let (bw, bh) = (spec.cols as f64 * spec.square_mm, spec.rows as f64 * spec.square_mm);
+        let c = Vector3::new(bw / 2.0, bh / 2.0, 0.0);
+        let obj = spec.object_points();
+        for ang in [0.0f64, 1.2, std::f64::consts::PI, -2.0] {
+            let r = Rotation3::from_scaled_axis(Vector3::new(0.1, 0.15, ang));
+            let pose = Pose { r, t: Vector3::new(30.0, 10.0, 600.0) - r * c };
+            let img = spec.render(&kl, &pose, 640, 480, 110.0);
+            let corners = detect(&img, &spec).expect("board not found");
+            let (u, v) = kl.project(&pose.apply(&obj[0])).unwrap();
+            assert!((u - corners[0][0]).abs() < 0.5 && (v - corners[0][1]).abs() < 0.5, "angle {ang}: wrong origin");
+        }
+    }
+
+    #[test]
+    fn stereo_calibration_recovers_truth() {
+        let spec = BoardSpec::default();
+        let (kl, kr, rel) = truth();
+        let obj = spec.object_points();
+        let mut seed = 11u64;
+        let (mut lv, mut rv) = (Vec::new(), Vec::new());
+        for pose in board_poses(&spec, 16) {
+            let il = noisy(spec.render(&kl, &pose, 640, 480, 110.0), 2.0, &mut seed);
+            let ir = noisy(spec.render(&kr, &rel.compose(&pose), 640, 480, 110.0), 2.0, &mut seed);
+            if let (Some(a), Some(b)) = (detect(&il, &spec), detect(&ir, &spec)) {
+                lv.push(a);
+                rv.push(b);
+            }
+        }
+        assert!(lv.len() >= 12, "only {} pairs detected", lv.len());
+        let res = calibrate_stereo(&obj, &lv, &rv, 640, 480, DistModel::K1K2P1P2).unwrap();
+        eprintln!(
+            "rms L {:.3} R {:.3}; fx {:.2}/{:.2}; T {:?}",
+            res.rms_left, res.rms_right, res.left.fx, res.right.fx, res.right_from_left.t
+        );
+        assert!(res.rms < 0.25, "rms {}", res.rms);
+        assert!((res.left.fx - kl.fx).abs() / kl.fx < 0.01);
+        assert!((res.right.fy - kr.fy).abs() / kr.fy < 0.01);
+        assert!((res.left.cx - kl.cx).abs() < 3.0 && (res.left.cy - kl.cy).abs() < 3.0);
+        assert!((res.right_from_left.t - rel.t).norm() < 1.0, "T {:?}", res.right_from_left.t);
+        assert!(res.right_from_left.r.angle_to(&rel.r).to_degrees() < 0.15);
+    }
+
+    #[test]
+    fn writes_printables() {
+        let dir = std::env::temp_dir().join("sht_board_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let spec = BoardSpec::default();
+        spec.write_pdf(&dir.join("a4.pdf"), 297.0, 210.0, "A4").unwrap();
+        spec.write_png(&dir.join("b.png"), 100.0, 10.0).unwrap();
+        let pdf = std::fs::read(dir.join("a4.pdf")).unwrap();
+        assert!(pdf.starts_with(b"%PDF") && pdf.ends_with(b"%%EOF\n"));
+    }
+}

@@ -1,0 +1,27 @@
+// Windows resources for StereoHeadTracker.exe: icon and version info.
+// Template: build.rs fills in @ICON@, @V1@..@V3@ and @VER@, then compiles it with rc.exe.
+
+1 ICON "@ICON@"
+
+1 VERSIONINFO
+FILEVERSION     @V1@,@V2@,@V3@,0
+PRODUCTVERSION  @V1@,@V2@,@V3@,0
+FILEOS          0x40004
+FILETYPE        0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Stereo Head Tracker"
+      VALUE "ProductName", "Stereo Head Tracker"
+      VALUE "FileVersion", "@VER@"
+      VALUE "ProductVersion", "@VER@"
+      VALUE "OriginalFilename", "StereoHeadTracker.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

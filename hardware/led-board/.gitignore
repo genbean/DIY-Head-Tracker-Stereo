@@ -1,0 +1,8 @@
+# KiCad's per-user view state and backups
+*.kicad_prl
+*-backups/
+fab-backups/
+# build.sh's intermediate outputs (the zip, BOM, positions and drawings are kept)
+fab/gerbers/
+fab/*.rpt
+fab/assembly.kicad_*

@@ -211,3 +211,28 @@ def test_erc_clean(tmp_path):
                     str(HERE / "led-board.kicad_sch")], check=True, capture_output=True)
     r = json.loads(out.read_text())
     assert all(s["violations"] == [] for s in r["sheets"]), r
+
+
+def test_mouser_bom():
+    """Every bought part is on the BOM once, with spares, and nothing else is."""
+    import csv
+    import fab
+    rows = fab.bom_rows()
+    fitted = [r for r in rows if r["Designators"]]
+    refs = sorted(ref for r in fitted for ref in r["Designators"].split())
+    assert refs == sorted(p.ref for p in B.PARTS if p.mouser)
+    for r in fitted:
+        assert int(r["Order qty"]) > int(r["Qty per board"]) == len(r["Designators"].split())
+    assert len({r["Mouser Part Number"] for r in rows}) == len(rows)
+    swaps = {r["Manufacturer Part Number"] for r in rows if not r["Designators"]}
+    assert swaps == {"RC0805FR-0715RL", "RC0805FR-076R8L"}
+    with (HERE / "fab" / "mouser_bom.csv").open(newline="", encoding="utf-8") as f:
+        assert list(csv.DictReader(f)) == rows, "fab/mouser_bom.csv is stale: run build.sh"
+
+
+def test_gerber_zip_complete():
+    import zipfile
+    import fab
+    with zipfile.ZipFile(HERE / "fab" / "led-board-gerbers.zip") as z:
+        names = set(z.namelist())
+    assert names == {f"led-board-{n}" for n in fab.LAYER_FILES + fab.DRILL_FILES}

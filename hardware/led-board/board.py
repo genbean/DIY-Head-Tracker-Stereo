@@ -116,7 +116,8 @@ def _c100n(ref):
 # Hand assembly. Mouser stock checked 2026-12-10, every part in stock:
 #   74LVC1G74DP,125 456; SN74LVC1G17DBVR 2,041; DMG2305UX-13 2,959; BCX56-16 120k; MMBT3904LT1G 206k;
 #   SKRTLAE010 72; LTL-4231N 33k; Yageo RC0805FR-07 resistors 33k+; GRM21BR61E106KA73L 3.3M;
-#   CL21B104KBCNNNC 19k; C0805C105K3RACTU 504k.
+#   CL21B104KBCNNNC 19k; C0805C105K3RACTU 504k. RC0805FR-0710RL (the fitted 10 ohm) about 300k per a stock
+#   aggregator; the optional 15 ohm and 6.8 ohm swaps (fab/mouser_bom.csv) were not checked.
 # The IR LEDs (D1-D4, Vishay TSHG6400) are the user's own.
 PARTS: list[Part] = [
     # IR LEDs (the user's) and the green indicator

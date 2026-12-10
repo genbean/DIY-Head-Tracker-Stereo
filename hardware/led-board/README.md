@@ -1,0 +1,75 @@
+# IR LED and power board
+
+A 46 × 16 mm board that sits inside the camera pod, between its front wall and the camera board. It does three jobs:
+
+- **Lights your face.** It drives the four TSHG6400 IR LEDs at a set current, from USB's 5 V.
+- **Switches the camera.** A button on the pod's top turns the camera on and off without unplugging it. The camera is **always off after you plug it in**, until you press the button. It toggles when you **release** the button.
+- **Shows when the camera can see.** A green light on the pod's front is wired to the camera's own power, so it is lit exactly when the camera has power. Nothing can turn the camera on with the light off.
+
+![Front](img/front.png)
+![Back](img/back.png)
+
+## Circuit
+
+The schematic is [led-board.pdf](led-board.pdf). In short:
+
+- **Power switch:** a P-MOSFET (Q5) switches USB 5 V through to the camera, the IR LEDs and the green light. A flip-flop (U1) drives it. The button, debounced and buffered (U2), clocks the flip-flop. A power-on reset holds it off at plug-in.
+- **IR LEDs:** two strings of two LEDs. Each string has a constant-current sink (Q1/Q2 and Q3/Q4), so the current doesn't depend on the LEDs or the USB voltage.
+- **USB data:** D+ and D− pass straight through from "USB IN" to "TO CAMERA".
+
+## IR current
+
+One resistor per string sets the current: R3 for one string, R4 for the other. Fit both with the same value.
+
+| R3, R4 | Current per string | |
+|---|---|---|
+| 15 Ω | 40 mA | |
+| **10 Ω** | **60 mA** | as ordered |
+| 6.8 Ω | 88 mA | brightest; the LEDs' limit is 100 mA |
+
+The BOM includes two of each swap value.
+
+## What to buy
+
+| What | Where |
+|---|---|
+| The bare board | JLCPCB: upload `fab/led-board-gerbers.zip` |
+| Everything else on the board | Mouser: upload `fab/mouser_bom.csv` to Mouser's BOM tool. It includes spares and the swap resistors. |
+| One green 3 mm LED | On the Mouser BOM (LTL-4231N) |
+| 4-wire flat cable | Under 60 mm per board |
+| 4 × TSHG6400 IR LEDs | You already have them |
+
+**JLCPCB settings:** 2 layers, 1.6 mm, HASL, any colour. Leave everything else at the default. The design fits JLCPCB's standard (cheapest) process, and DRC checks that on every build:
+- 0.2 mm gaps and tracks at least 0.25 mm;
+- 0.3 mm drills and 0.6 mm vias;
+- 0.3 mm from copper to the board edge;
+- 1.0 mm silkscreen text.
+
+## Soldering
+
+All the small parts are on the back, the side that faces the camera. They use hand-solderable footprints (0805, SOT-23, SOT-89). U1 is a TSSOP with 0.65 mm pitch, the hardest part; use flux and solder wick. `fab/assembly-back.pdf` shows where each part goes.
+
+1. **U1 and U2 first,** while the board is bare. Check U1's pin 1 dot.
+2. **Then the transistors and Q5,** then the resistors and capacitors.
+3. **SW1 last of the small parts.** Its actuator faces the board's top edge, and its two locating pegs go into the holes.
+4. **Wires:**
+   - Pass the four USB wires through the "USB IN" pads from the back: 5V red, D− white, D+ green, 0V black. Check your cable's colours with a meter.
+   - Pass the flat cable through the "TO CAMERA" pads, in the same order: 5V, D−, D+, 0V.
+   - Solder them on the front. Keep those joints flat (under 1 mm), because they face the pod's wall.
+5. **LEDs:** these go in with the board in the pod. See the camera's Assembly section. Each LED's cathode (the flat side and the short lead) goes in the square pad marked "K".
+
+**Before closing the pod,** plug in USB with the camera's end of the flat cable still loose. Check these:
+- The green light is off at plug-in.
+- One press turns the light on.
+- There is 5 V on the flat cable's 5V wire only when the light is on.
+- The IR LEDs glow in a phone camera (most phone cameras show 850 nm).
+
+## Rebuilding
+
+Edit `board.py`, which holds the circuit, parts, placement and routing, then run this from the repository root:
+
+```sh
+sh hardware/led-board/build.sh
+```
+
+It regenerates the schematic and board and runs ERC and DRC with the schematic-parity check. It stops on any finding. Then it writes the Gerbers, the drill files, the BOM, the placement file, the drawings and the renders. `python -m pytest hardware/led-board/tests` checks the circuit maths, the topology, the Mouser part numbers, the board's fit in the case, and the design rules.

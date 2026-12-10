@@ -43,7 +43,7 @@ PEG_HOLE = 2.3
 SW_ACT_X = 0.0       # actuator centre along the board (KiCad X); the button sits over the board's centre
 SW_ACT_H = 1.75      # actuator centre above the board's back face (half the 3.5 mm body height)
 SW_ACT_PROUD = 0.29  # actuator face beyond the board's top edge. The body's front sits 0.54 mm inside the
-                     # edge, so its mounting pads keep 0.25 mm of copper-to-edge clearance.
+                     # edge; its mounting pads are trimmed (PAD_TRIM) to keep 0.3 mm of copper to the edge.
 SW_TRAVEL = 0.25     # actuator travel to operate (SKRT datasheet)
 
 

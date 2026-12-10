@@ -236,3 +236,18 @@ def test_gerber_zip_complete():
     with zipfile.ZipFile(HERE / "fab" / "led-board-gerbers.zip") as z:
         names = set(z.namelist())
     assert names == {f"led-board-{n}" for n in fab.LAYER_FILES + fab.DRILL_FILES}
+
+
+def scad_num(name):
+    return float(re.search(rf"^{name}\s*=\s*(-?[\d.]+)", SCAD.read_text(), re.M).group(1))
+
+
+def test_case_matches_board():
+    """camera.scad's copies of the board's sizes and positions agree with board.py (scad x = -KiCad X)."""
+    assert sorted(scad_list("peg_x")) == sorted(-x for x in B.PEG_X)
+    assert B.PEG_HOLE - scad_num("peg_d") >= 0.2
+    assert scad_num("ind_x") == -B.IND_X
+    assert scad_num("btn_x") == -B.SW_ACT_X
+    assert (scad_num("ledb_w"), scad_num("ledb_h")) == (B.BOARD_W, B.BOARD_H)
+    assert (scad_num("sw_act_h"), scad_num("sw_act_proud"), scad_num("sw_travel")) == \
+        (B.SW_ACT_H, B.SW_ACT_PROUD, B.SW_TRAVEL)

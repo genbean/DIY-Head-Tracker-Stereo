@@ -79,7 +79,27 @@ def test_cable_behind_monitor():
     assert all(r["clear"] > 0 for r in rows), rows
 
 
-@pytest.mark.parametrize("part", ["frame", "yoke", "case", "cover", "pin", "dowel", "kickstand", "knob_tilt", "knob_kick", "nut"])
+def test_led_board_clears_camera():
+    """The LED board's back-side parts clear the camera's USB-C socket, and the button (the tallest part)
+    clears anything on the camera board as tall as that socket."""
+    rows = checks("ledb")
+    assert len(rows) == 1 and rows[0]["gap_to_camera"] >= 1.0 and rows[0]["sw_gap"] >= 0.5, rows
+
+
+def test_plunger_operates_button():
+    """The plunger still stands proud of the pod when the switch has operated, so a finger can work it."""
+    rows = checks("plunger")
+    assert len(rows) == 1 and rows[0]["travel_left"] > 0.3, rows
+
+
+def test_wires_fit_under_camera_board():
+    """The USB wires and the flat cable pass under the camera board's bottom edge, side by side."""
+    rows = checks("wires")
+    assert len(rows) == 1 and rows[0]["gap"] >= 0 and rows[0]["apart"] > 0, rows
+
+
+@pytest.mark.parametrize("part", ["frame", "yoke", "case", "cover", "pin", "dowel", "kickstand", "knob_tilt", "knob_kick", "nut",
+                                  "plunger"])
 def test_parts_render(part):
     out = render(part)
     assert re.search(r"Volumes:\s+2\s", out) and "ERROR" not in out and "WARNING" not in out, out[-2000:]
@@ -90,9 +110,9 @@ def test_parts_render(part):
     ("knob_kick", 0),     # knob vs frame, its nut and the kickstand
     ("pin", 0),           # the pivot pin in its socket and the right cheek's hole
     ("yoke_frame", 0),    # the yoke on the frame, and the dowel pins in their holes
-    ("pod", -15), ("pod", 15),       # pod, pin and LEDs swinging in the yoke
+    ("pod", -15), ("pod", 15),       # pod, pin, LEDs and the button plunger swinging in the yoke
     ("kick", -30), ("kick", 80),     # kickstand at both ends of its range
-    ("board", 0),         # board, lens holders, lenses, solder joints and LEDs in the closed pod
+    ("board", 0),         # boards, lens holders, lenses, solder joints, LEDs and plunger in the closed pod
 ])
 def test_no_interference(which, angle):
     out = render("interference", f'which="{which}"', f"angle={angle}")

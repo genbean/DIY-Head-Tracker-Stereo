@@ -43,6 +43,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "{#StageDir}\StereoHeadTracker.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\DirectML.dll"; DestDir: "{app}"; Flags: ignoreversion
+; Game output: the TrackIR / freetrack DLLs games load, and the stand-in TrackIR.exe
+Source: "{#StageDir}\NPClient64.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\freetrackclient64.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\TrackIR.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Visual C++ runtime, app-local (so no separate VC++ redistributable install is needed)
 Source: "{#StageDir}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion
@@ -69,12 +73,31 @@ Name: "{userappdata}\StereoHeadTracker"; Flags: uninsneveruninstall
 Filename: "{app}\StereoHeadTracker.exe"; Description: "{cm:LaunchProgram,Stereo Head Tracker}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+// The program points games at its DLLs through two HKCU "Path" values each time it starts
+// (as opentrack does). On uninstall, clear them only if they still point here, so another
+// tracker that has since taken over (opentrack, TrackIR) keeps working.
+procedure ClearGamePath(Key: String);
+var
+  Value, Here: String;
+begin
+  Here := ExpandConstant('{app}');
+  StringChangeEx(Here, '\', '/', True);
+  if RegQueryStringValue(HKCU, Key, 'Path', Value) then
+    if (CompareText(Value, Here + '/') = 0) or (CompareText(Value, Here) = 0) then
+      RegDeleteValue(HKCU, Key, 'Path');
+end;
+
 // Settings and the camera calibration live in %APPDATA%\StereoHeadTracker. Keep them on
 // uninstall unless the user asks, so a reinstall doesn't need recalibrating.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Dir: String;
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    ClearGamePath('Software\Freetrack\FreetrackClient');
+    ClearGamePath('Software\NaturalPoint\NATURALPOINT\NPClient Location');
+  end;
   if CurUninstallStep = usPostUninstall then
   begin
     Dir := ExpandConstant('{userappdata}\StereoHeadTracker');

@@ -33,7 +33,9 @@ fn main() -> Result<()> {
         replay_dir: root.join("board").to_string_lossy().into(),
         replay_fps: 25.0,
         provider: provider.clone(),
+        udp_enabled: true,
         udp_port: udp.local_addr()?.port(),
+        game_output: false,
         recenter_frames: 30,
         ..Settings::default()
     };
@@ -101,7 +103,9 @@ fn main() -> Result<()> {
         .skip(1)
         .map(|l| {
             let v: Vec<f64> = l.split(',').map(|x| x.parse().unwrap()).collect();
-            (v[2], v[3])
+            // face_truth.csv uses right-handed head yaw (+ = turn left); our output uses
+            // opentrack's convention (+ = turn right)
+            (-v[2], v[3])
         })
         .collect();
     let n = truth_rows.len() as u64;

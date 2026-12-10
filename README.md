@@ -1,9 +1,10 @@
 # Stereo Head Tracker
 
 Marker-less 6DOF head tracking for flight sims. It uses the SVPRO / MMlove dual OV9281 stereo
-USB camera (2560×800 side-by-side MJPG, about 64 mm baseline) and sends the pose to opentrack over UDP.
+USB camera (2560×800 side-by-side MJPG, about 64 mm baseline). It feeds games directly through
+the TrackIR and freetrack interfaces, the way opentrack does, so no other program is needed.
 It is a single Windows program with a GUI: capture, stereo calibration, face landmarks, pose,
-smoothing, output and recenter hotkey. There is no command-line workflow.
+smoothing, response curves, game output and a recenter hotkey. There is no command-line workflow.
 
 End-user instructions are in [installer/README.txt](installer/README.txt). That file is installed
 as "Read me".
@@ -19,29 +20,63 @@ as "Read me".
    The pivot is 95 mm behind the face.
 5. **Pose**: robust Gauss–Newton on the reprojection error in **both** lenses, using the calibrated
    intrinsics and the measured baseline (not naive triangulate + Kabsch, which is about 10× noisier).
-6. **One-Euro filter** on each axis, then **UDP to opentrack**: 127.0.0.1:4242, six little-endian f64
-   values: X, Y, Z in cm, then yaw, pitch, roll in degrees.
+6. **One-Euro filter** on each axis, then the **response curves** (Curves tab; monotone cubic
+   through the points you place, mirrored for negative input unless set asymmetric).
+7. **Game output** ([src/game.rs](src/game.rs), ported from opentrack's proto-ft):
+   - The pose goes into the `FT_SharedMem` shared-memory block.
+   - `HKCU\Software\NaturalPoint\NATURALPOINT\NPClient Location` and
+     `HKCU\Software\Freetrack\FreetrackClient` get the folder holding our DLLs.
+   - Games load `NPClient64.dll` (TrackIR) or `freetrackclient64.dll` (freetrack) from there.
+   - A TrackIR game writes its ID into the block. If its entry in the game table has a key,
+     the key is written back, and the DLL encrypts the data with it, as newer TrackIR games expect.
+   - A stand-in `TrackIR.exe` runs alongside, since some games check for that process.
+   - The game table ([src/gamelist.rs](src/gamelist.rs)) is 34 built-in games.
+     - At start, at most once a day, the app fetches opentrack's
+       [`facetracknoir supported games.csv`](https://github.com/opentrack/opentrack/blob/master/settings/facetracknoir%20supported%20games.csv)
+       from GitHub through WinHTTP, in the background, and parses it with opentrack's rules.
+     - If the list has new games or changed keys, a banner offers Update / Not now / Skip this version.
+     - An accepted list is saved as `opentrack games.csv` in the data folder and laid over the built-in games at every start.
+     - Settings > Game output has the switch for the automatic check and a "Check now" button.
+8. Optional **UDP** in opentrack's "UDP over network" format (six little-endian f64: X, Y, Z in
+   cm, then yaw, pitch, roll in degrees), without curves.
 
-Axes: X+ right, Y+ up, Z+ back. Yaw+ turns left, pitch+ looks up, roll+ tilts left.
+Axes (opentrack's convention): X+ right, Y+ up, Z+ back. Yaw+ turns right, pitch+ looks up, roll+ tilts right.
+
+64-bit games only.
+
+## Layout
+
+| | |
+|---|---|
+| `src/` | The app (library + `src/app` GUI) |
+| `src/trackir/main.rs` | Stand-in `TrackIR.exe`: waits for the app's process to exit |
+| `game-dlls/` | Separate workspace with the two DLLs games load. No dependencies, static C runtime |
 
 ## Building
 
 Requirements: Rust (MSVC toolchain), Visual Studio 2022 Build Tools, Inno Setup 6.
 
 ```powershell
-cargo build --release --bin StereoHeadTracker
+cargo build --release
 ```
+
+```powershell
+cargo build --release --manifest-path game-dlls/Cargo.toml --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+crt-static']"
+```
+
+Run from the source tree, the app finds the DLLs in `game-dlls\target\release`. Installed, it finds them next to the exe.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File installer\build.ps1
 ```
 
 `build.ps1` does the following:
-- Builds the program.
-- Stages the exe, DirectML.dll, the app-local VC++ runtime, the models (checked against
+- Builds the program, the stand-in TrackIR.exe and the game DLLs.
+- Stages the exe, DirectML.dll, the game DLLs, the app-local VC++ runtime, the models (checked against
   `models/SHA256SUMS`), the printable boards, the licences and the readme into `dist\stage`.
 - Writes two files:
   - `dist\StereoHeadTracker-Setup-<ver>.exe`: per-user install to `%LOCALAPPDATA%\Programs`, no administrator rights.
+    The uninstaller clears the two registry values only if they still point at its folder.
   - `dist\StereoHeadTracker-<ver>-portable.zip`.
 
 Settings, calibration and the log are kept in `%APPDATA%\StereoHeadTracker`.
@@ -50,9 +85,13 @@ Settings, calibration and the log are kept in `%APPDATA%\StereoHeadTracker`.
 
 | | |
 |---|---|
-| `cargo test --release --lib` | Unit tests: geometry, LM, checkerboard detector, stereo calibration recovery, pose jitter, UDP packet |
+| `cargo test --release --lib` | Unit tests: geometry, LM, checkerboard detector, stereo calibration recovery, pose jitter, UDP packet, curves, game key table |
+| `cargo test --release --manifest-path game-dlls/Cargo.toml` | NPClient signature and encryption round trip |
 | `cargo run --release --bin make_testdata` | Renders a synthetic stereo board sequence and a 3D face sequence with ground truth into `testdata/synthetic` |
 | `cargo run --release --bin e2e_test` | Headless end to end test: calibration wizard, then tracking, then UDP. Writes [reports/e2e_synthetic.md](reports/e2e_synthetic.md) |
+| `game_client_test --self [game id]` | Acts as a game: loads the DLLs via the registry, registers as a TrackIR game (default 1006, DCS, encrypted), decrypts, checks checksum and values for both protocols |
+| `game_client_test [game id] [--secs=N]` | The same against a running Stereo Head Tracker |
+| `game_client_test --self --update-list` | Fetches and accepts opentrack's game list, then acts as an encrypted game that only that list knows |
 | `pose_check FRAMES_DIR CAL.json [--truth csv]` | Offline pose check on recorded frame pairs |
 | `make_boards OUT_DIR` | Writes the printable A4 and Letter PDFs and a 300 dpi PNG checkerboard |
 
@@ -63,12 +102,15 @@ The GUI can replay a folder of `left_*.png` / `right_*.png` pairs: Settings > Ca
 Tested only on synthetic data (see the e2e report):
 - Calibration: 0.115 px RMS; baseline within 0.03 mm.
 - Tracking a turning 3D face:
-  - Yaw RMS error about 0.9°.
+  - Yaw RMS error about 0.7–0.9°; yaw sign correct on every frame.
   - Still jitter about 0.06° after filtering.
-  - Landmarks 5–11 ms per frame on DirectML.
-  - About 6 ms from frame arrival to UDP send at 120 fps.
+  - Landmarks 5–16 ms per frame on DirectML.
+  - About 6 ms from frame arrival to output at 120 fps.
+- Game output: `game_client_test` passes for DCS (encrypted) and MSFS 2020 (plain), in-process and against the running app.
+- Game list update: fetched opentrack's live list (745 games, 63 encrypted). The 34 built-in keys match it exactly.
+  A game only in that list (Black Shark, encrypted) decrypts correctly after updating.
 
-**Not yet tested with the real camera.** Still to check:
+**Not yet tested with the real camera or a real game.** Still to check:
 - How the model handles real faces under 850 nm IR.
 - Real latency and jitter.
-- A side-by-side comparison with opentrack's NeuralNet tracker.
+- Each game's axis directions, roll in particular.

@@ -1,0 +1,11 @@
+[package]
+name = "freetrackclient"
+version = "0.1.0"
+edition = "2021"
+description = "freetrack-compatible freetrackclient64.dll reading Stereo Head Tracker's FT_SharedMem"
+license = "ISC"
+
+[lib]
+name = "freetrackclient64"
+path = "src/lib.rs"
+crate-type = ["cdylib"]

@@ -1,13 +1,16 @@
-//! The worker thread: frames in, landmarks, pose, filter, UDP out. Also runs the calibration
-//! board capture. The GUI talks to it through `Cmd` messages and reads `Shared`.
-//! Tracking keeps running when the window is minimised.
+//! The worker thread: frames in, landmarks, pose, filter, curves, then out to games
+//! (TrackIR / freetrack) and optionally UDP. Also runs the calibration board capture. The GUI
+//! talks to it through `Cmd` messages and reads `Shared`. Tracking keeps running when the
+//! window is minimised.
 
 use crate::align::Patch;
 use crate::calib::{self, BoardSpec, Corners, DistModel, StereoCalibration};
 use crate::capture::{CameraControl, GrayImage};
 use crate::face::{regions, FaceTracker, Provider};
 use crate::filter::OneEuro;
+use crate::game::{GameOutput, GameProtocol};
 use crate::geom::Pose;
+use crate::mapping::map_all;
 use crate::output::UdpOut;
 use crate::pose::{initial_pose, to_6dof, HeadModel, PoseSolver, ReferenceBuilder, Rig};
 use crate::settings::{self, log, Settings};
@@ -125,6 +128,16 @@ pub struct CalibState {
     pub detect_ms: f64,
 }
 
+/// State of the TrackIR / freetrack output.
+#[derive(Clone, Debug, Default)]
+pub struct GameStatus {
+    pub active: bool,
+    /// TrackIR game that has registered (ID, name).
+    pub game: Option<(i32, String)>,
+    pub error: Option<String>,
+    pub dll_dir: String,
+}
+
 pub struct Shared {
     pub phase: Phase,
     pub mode: Mode,
@@ -136,8 +149,11 @@ pub struct Shared {
     pub overlay: [ViewOverlay; 2],
     pub track: TrackState,
     pub raw: [f64; 6],
-    /// What is sent to opentrack (filtered, inverted as set).
+    /// Head pose after filtering and inversion (sent by UDP).
     pub out: [f64; 6],
+    /// `out` after the response curves (sent to games).
+    pub mapped: [f64; 6],
+    pub game: GameStatus,
     /// (seconds since start, output) for the graphs.
     pub history: VecDeque<(f64, [f64; 6])>,
     pub timings: Timings,
@@ -164,6 +180,8 @@ impl Default for Shared {
             track: TrackState::default(),
             raw: [0.0; 6],
             out: [0.0; 6],
+            mapped: [0.0; 6],
+            game: GameStatus::default(),
             history: VecDeque::new(),
             timings: Timings::default(),
             jitter: None,
@@ -247,8 +265,12 @@ struct Worker {
     face_streak: usize,
     filters: [OneEuro; 6],
     last_out: [f64; 6],
+    last_raw: [f64; 6],
     last_time: Option<Instant>,
     udp: Option<UdpOut>,
+    game: Option<GameOutput>,
+    /// (enabled, protocol) the game output was built for
+    game_cfg: Option<(bool, GameProtocol)>,
     solver: PoseSolver,
     hotkey_seen: u64,
     t0: Instant,
@@ -294,8 +316,11 @@ impl Worker {
             face_streak: 0,
             filters: Default::default(),
             last_out: [0.0; 6],
+            last_raw: [0.0; 6],
             last_time: None,
             udp: None,
+            game: None,
+            game_cfg: None,
             solver: PoseSolver::default(),
             hotkey_seen: crate::hotkey::presses(),
             t0: Instant::now(),
@@ -347,7 +372,7 @@ impl Worker {
                     if !matches!(self.sh().phase, Phase::Error(_)) {
                         self.set_phase(Phase::Error(e));
                     }
-                    // camera unplugged etc.: keep sending the held pose so opentrack doesn't drop out,
+                    // camera unplugged etc.: keep sending the held pose so the game doesn't drop out,
                     // and try the camera again every few seconds
                     self.hold_output();
                     let due = *self.retry_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(3));
@@ -448,6 +473,7 @@ impl Worker {
 
     fn apply_output_settings(&mut self) {
         self.udp = None;
+        self.sh().udp_error = None;
         if self.settings.udp_enabled {
             match UdpOut::new(&self.settings.udp_host, self.settings.udp_port) {
                 Ok(u) => self.udp = Some(u),
@@ -457,6 +483,40 @@ impl Worker {
                 }
             }
         }
+        // rebuild the game output only when its own settings change (curve edits arrive here too)
+        let cfg = (self.settings.game_output, self.settings.game_protocol);
+        if self.game_cfg != Some(cfg) {
+            self.game_cfg = Some(cfg);
+            self.game = None;
+            let mut status = GameStatus::default();
+            if cfg.0 {
+                match GameOutput::start(cfg.1) {
+                    Ok(g) => {
+                        status.active = true;
+                        status.dll_dir = g.dll_dir.display().to_string();
+                        self.game = Some(g);
+                    }
+                    Err(e) => {
+                        log(format!("game output: {e:#}"));
+                        status.error = Some(format!("{e:#}"));
+                    }
+                }
+            }
+            self.sh().game = status;
+            self.send_outputs();
+        }
+    }
+
+    /// Send the current pose to the game and UDP outputs; returns the mapped pose.
+    fn send_outputs(&mut self) -> [f64; 6] {
+        let mapped = map_all(&self.settings.curves, &self.last_out);
+        if let Some(g) = &mut self.game {
+            g.send(&mapped, &self.last_raw);
+        }
+        if let Some(u) = &mut self.udp {
+            u.send(&self.last_out);
+        }
+        mapped
     }
 
     fn load_tracker(&mut self) {
@@ -589,9 +649,11 @@ impl Worker {
     }
 
     fn hold_output(&mut self) {
-        if let Some(u) = &mut self.udp {
-            u.send(&self.last_out);
-        }
+        let mapped = self.send_outputs();
+        let game = self.game.as_ref().and_then(|g| g.game().cloned());
+        let mut sh = self.sh();
+        sh.mapped = mapped;
+        sh.game.game = game;
     }
 
     fn track(&mut self, f: &StereoFrame) {
@@ -718,6 +780,7 @@ impl Worker {
                 out[a] = if self.settings.invert[a] { -y } else { y };
             }
             self.last_out = out;
+            self.last_raw = d;
             raw = Some(d);
             let mut sh = self.sh();
             sh.track.rms_px = *rms;
@@ -726,9 +789,8 @@ impl Worker {
             self.lost_frames += 1;
         }
         let out = self.last_out;
-        if let Some(u) = &mut self.udp {
-            u.send(&out);
-        }
+        let mapped = self.send_outputs();
+        let game = self.game.as_ref().and_then(|g| g.game().cloned());
         let latency = f.arrived.elapsed().as_secs_f64() * 1e3;
 
         let t = self.t0.elapsed().as_secs_f64();
@@ -745,6 +807,8 @@ impl Worker {
             sh.raw = d;
         }
         sh.out = out;
+        sh.mapped = mapped;
+        sh.game.game = game;
         sh.history.push_back((t, out));
         while sh.history.front().is_some_and(|h| t - h.0 > 10.0) {
             sh.history.pop_front();

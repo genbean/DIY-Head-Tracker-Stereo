@@ -299,22 +299,28 @@ fn perturb(p: &Pose, d: &[f64]) -> Pose {
     }
 }
 
-/// Head pose relative to Recenter in opentrack's units: X, Y, Z (cm), yaw, pitch, roll (deg).
+/// Head pose relative to Recenter in opentrack's units and sign convention:
+/// X, Y, Z (cm), yaw, pitch, roll (deg).
 ///
 /// Axes: X + = the user's right, Y + = up, Z + = back, away from the camera.
-/// Rotations (right-handed about those axes, applied yaw → pitch → roll):
-/// yaw + = turn left, pitch + = look up, roll + = tilt toward the left shoulder.
+/// Rotations, applied yaw → pitch → roll: yaw + = turn right, pitch + = look up,
+/// roll + = tilt toward the right shoulder. This is opentrack's internal convention (its
+/// SimConnect and X-Plane outputs pass yaw and roll straight through as heading and bank,
+/// which are positive to the right), so the values can go to opentrack and to the game
+/// protocols unchanged.
 pub fn to_6dof(pose: &Pose, model: &HeadModel) -> [f64; 6] {
     let s = Matrix3::from_diagonal(&Vector3::new(-1.0, -1.0, 1.0));
     let rel = pose.r * model.reference.r.inverse();
     let m = s * rel.matrix() * s;
+    // right-handed angles about X right, Y up, Z back (yaw + = left, roll + = left) ...
     let pitch = (-m[(1, 2)]).clamp(-1.0, 1.0).asin();
     let yaw = m[(0, 2)].atan2(m[(2, 2)]);
     let roll = m[(1, 0)].atan2(m[(1, 1)]);
     let p_now = pose.apply(&model.pivot);
     let p_ref = model.reference.apply(&model.pivot);
     let d = s * (p_now - p_ref) / 10.0;
-    [d.x, d.y, d.z, yaw.to_degrees(), pitch.to_degrees(), roll.to_degrees()]
+    // ... flipped to opentrack's yaw + = right, roll + = right
+    [d.x, d.y, d.z, -yaw.to_degrees(), pitch.to_degrees(), -roll.to_degrees()]
 }
 
 /// Starting pose from triangulated points (Kabsch), for when there is no previous frame.
@@ -447,7 +453,7 @@ mod tests {
         let at = Pose { r: Rotation3::identity(), t: Vector3::new(32.0, 0.0, 650.0) };
         let mut rng = Rng(9);
         let model = build_model(&rig, &pts, &at, 0.3, &mut rng);
-        // turn 25° left (head yaw +), look up 10°, move 3 cm right
+        // turn 25° left (right-handed head yaw +, opentrack yaw −), look up 10°, move 3 cm right
         let s = Matrix3::from_diagonal(&Vector3::new(-1.0, -1.0, 1.0));
         let rh = Rotation3::from_axis_angle(&Vector3::y_axis(), 25f64.to_radians())
             * Rotation3::from_axis_angle(&Vector3::x_axis(), 10f64.to_radians());
@@ -466,7 +472,7 @@ mod tests {
         let sol = PoseSolver::default().solve(&rig, &model, [&o[0], &o[1]], &init).unwrap();
         let d = to_6dof(&sol.pose, &model);
         eprintln!("6dof {d:?} outliers {:?}", sol.outlier.iter().enumerate().filter(|(_, o)| o[0] || o[1]).map(|(k, _)| k).collect::<Vec<_>>());
-        assert!((d[3] - 25.0).abs() < 0.3, "yaw {}", d[3]);
+        assert!((d[3] + 25.0).abs() < 0.3, "yaw {}", d[3]);
         assert!((d[4] - 10.0).abs() < 0.3, "pitch {}", d[4]);
         assert!(d[5].abs() < 0.3, "roll {}", d[5]);
         assert!((d[0] - 3.0).abs() < 0.15, "x {}", d[0]);

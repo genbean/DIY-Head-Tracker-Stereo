@@ -1,0 +1,11 @@
+[package]
+name = "npclient"
+version = "0.1.0"
+edition = "2021"
+description = "TrackIR-compatible NPClient64.dll reading Stereo Head Tracker's FT_SharedMem"
+license = "ISC"
+
+[lib]
+name = "NPClient64"
+path = "src/lib.rs"
+crate-type = ["cdylib"]

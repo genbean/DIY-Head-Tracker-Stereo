@@ -1,0 +1,31 @@
+The game output of Stereo Head Tracker (the freetrack shared-memory writer, NPClient64.dll,
+freetrackclient64.dll and the TrackIR game table) is ported from opentrack
+(https://github.com/opentrack/opentrack), a fork of FaceTrackNoIR. Notices from those sources:
+
+opentrack core, various modules, proto-ft:
+Copyright (c) 2012-2017 Stanislaw Halik
+Copyright (c) 2015 Wim Vriend
+
+FaceTrackNoIR:
+Copyright (c) 2015, Wim Vriend
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+freetrackclient: translated in FaceTrackNoIR/opentrack from the original FreeTrack Delphi
+sources by Wim Vriend (developing) and Ron Hendriks (testing and research).
+
+NPClient: opentrack describes its NPClient as a clean-room implementation of the TrackIR
+client interface (opentrack 3rdparty-notices/NFAILCLIENT-CREDIT.txt).
+
+TrackIR is a trademark of NaturalPoint, Inc. NaturalPoint does not make, endorse or support
+this program.

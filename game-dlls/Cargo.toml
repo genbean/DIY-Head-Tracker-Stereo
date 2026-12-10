@@ -1,0 +1,15 @@
+# The DLLs that games load: NPClient64.dll (TrackIR) and freetrackclient64.dll (freetrack).
+# A separate workspace so they can be built with a static C runtime (they run inside the game's
+# process, which may not have the Visual C++ runtime) and with no dependencies at all.
+#
+#   cargo build --release --manifest-path game-dlls/Cargo.toml --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+crt-static']"
+
+[workspace]
+members = ["npclient", "freetrackclient"]
+resolver = "2"
+
+[profile.release]
+opt-level = 2
+lto = true
+panic = "abort"
+codegen-units = 1

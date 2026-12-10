@@ -2,6 +2,8 @@
 
 use crate::calib::BoardSpec;
 use crate::filter::OneEuroParams;
+use crate::game::GameProtocol;
+use crate::mapping::AxisCurve;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -124,6 +126,15 @@ pub struct Settings {
     pub filter_pos: OneEuroParams,
     pub filter_enabled: bool,
 
+    /// Send to games directly through the TrackIR / freetrack protocols.
+    pub game_output: bool,
+    pub game_protocol: GameProtocol,
+    /// Check opentrack's TrackIR game list for updates at start (at most once a day).
+    pub game_list_check: bool,
+    /// Response curves, X, Y, Z, yaw, pitch, roll (applied to game output only).
+    pub curves: [AxisCurve; 6],
+
+    /// Optional UDP output (opentrack's "UDP over network" format), without curves.
     pub udp_enabled: bool,
     pub udp_host: String,
     pub udp_port: u16,
@@ -156,7 +167,11 @@ impl Default for Settings {
             filter_rot: OneEuroParams { min_cutoff: 0.6, beta: 0.02, d_cutoff: 1.0 },
             filter_pos: OneEuroParams { min_cutoff: 0.6, beta: 0.15, d_cutoff: 1.0 },
             filter_enabled: true,
-            udp_enabled: true,
+            game_output: true,
+            game_protocol: GameProtocol::Both,
+            game_list_check: true,
+            curves: AxisCurve::defaults(),
+            udp_enabled: false,
             udp_host: "127.0.0.1".into(),
             udp_port: 4242,
             invert: [false; 6],

@@ -25,13 +25,17 @@ if not FP_LIB.is_dir():
 MM = pcbnew.FromMM
 LAYER = {"F.Cu": pcbnew.F_Cu, "B.Cu": pcbnew.B_Cu}
 
-# design rules (the brief's): JLCPCB-friendly, with margin
+# Design rules: inside JLCPCB's standard (cheapest) 2-layer process, which allows 0.127 mm track and gap,
+# 0.3 mm drills, 0.15 mm via ring, 0.3 mm copper to a routed edge, 1.0 mm silkscreen text with a
+# 0.153 mm stroke, 0.15 mm silkscreen to pads.
 CLEARANCE = 0.2
 TRACK_MIN = 0.25
 VIA_D, VIA_DRILL = 0.6, 0.3
-EDGE_CLEAR = 0.25
+EDGE_CLEAR = 0.3
 HOLE_CLEAR = 0.25
+HOLE_TO_HOLE = 0.5
 POUR_CLEAR = 0.3
+SILK_TEXT, SILK_STROKE, SILK_TO_PAD = 1.0, 0.16, 0.15
 CORNER_R = 1.0
 
 
@@ -47,7 +51,10 @@ def setup_rules(brd):
     ds.m_HoleClearance = MM(HOLE_CLEAR)
     ds.m_ViasMinSize = MM(VIA_D)
     ds.m_MinThroughDrill = MM(VIA_DRILL)
-    ds.m_HoleToHoleMin = MM(0.5)
+    ds.m_HoleToHoleMin = MM(HOLE_TO_HOLE)
+    ds.m_MinSilkTextHeight = MM(SILK_TEXT)
+    ds.m_MinSilkTextThickness = MM(SILK_STROKE)
+    ds.m_SilkClearance = MM(SILK_TO_PAD)
     nc = ds.m_NetSettings.GetDefaultNetclass()
     nc.SetClearance(MM(CLEARANCE))
     nc.SetTrackWidth(MM(TRACK_MIN))
@@ -58,7 +65,7 @@ def setup_rules(brd):
 def add_nets(brd):
     nets = {}
     for name in B.NETS:
-        n = pcbnew.NETINFO_ITEM(brd, name)
+        n = pcbnew.NETINFO_ITEM(brd, "/" + name)     # as the schematic's labels name them
         brd.Add(n)
         nets[name] = n
     return nets
@@ -72,6 +79,8 @@ def place_parts(brd, nets):
         if fp is None:
             raise SystemExit(f"footprint not found: {p.footprint}")
         brd.Add(fp)
+        fp.SetFPID(pcbnew.LIB_ID(lib, name))
+        fp.SetPath(pcbnew.KIID_PATH(f"/{B.sym_uuid(p.ref)}"))
         fp.SetReference(p.ref)
         fp.SetValue(p.value)
         fp.SetPosition(pt(p.x, p.y))
@@ -93,13 +102,33 @@ def place_parts(brd, nets):
                 if abs(wx - gx) > 0.01 or abs(wy - gy) > 0.01:
                     raise SystemExit(f"{p.ref} pad {num}: board.py says {want}, KiCad has {got}")
             if (p.ref, num) in pad_net:
-                unwired = [B.pad_at(p.ref, num, i) for i in range(len(pads))
-                           if (p.ref, num, i) in getattr(B, "UNWIRED_PADS", ())]
                 for q in pads:
-                    at = (pcbnew.ToMM(q.GetPosition().x), pcbnew.ToMM(q.GetPosition().y))
-                    if any(abs(at[0] - ux) < 0.01 and abs(at[1] - uy) < 0.01 for ux, uy in unwired):
-                        continue
                     q.SetNet(nets[pad_net[(p.ref, num)]])
+            elif (p.ref, num) in B.NC_PINS:
+                # the name KiCad gives an unconnected pin's net, so schematic parity matches
+                nc = pcbnew.NETINFO_ITEM(brd, f"unconnected-({p.ref}-{B.NC_PINS[(p.ref, num)]}-Pad{num})")
+                brd.Add(nc)
+                for q in pads:
+                    q.SetNet(nc)
+            if (p.ref, num) in B.PAD_TRIM:
+                for q in pads:
+                    trim_pad(fp, q, *B.PAD_TRIM[(p.ref, num)])
+
+
+def trim_pad(fp, pad, outer, top, bottom):
+    """Shave a rectangular pad (square to the board) by the given mm on its outer, top and bottom sides."""
+    bb = pad.GetBoundingBox()
+    l, t, r, b = (pcbnew.ToMM(v) for v in (bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom()))
+    if pad.GetPosition().x > fp.GetPosition().x:
+        r -= outer
+    else:
+        l += outer
+    t, b = t + top, b - bottom
+    w, h = r - l, b - t
+    if round(pad.GetOrientation().AsDegrees()) % 180:
+        w, h = h, w
+    pad.SetSize(pt(w, h))
+    pad.SetPosition(pt((l + r) / 2, (t + b) / 2))
 
 
 def add_peg_holes(brd):
@@ -201,6 +230,7 @@ def trim_silk(brd):
     """Drop part-outline silkscreen that would print on another part's exposed copper (the LED and wire
     pads show on both sides) or run off the board; the reference designators are on the assembly drawing."""
     edge = brd.GetBoardEdgesBoundingBox()
+    edge.Inflate(-MM(SILK_TO_PAD + 0.05))
     fps = list(brd.GetFootprints())
     for fp in fps:
         silk = pcbnew.B_SilkS if fp.IsFlipped() else pcbnew.F_SilkS
@@ -209,6 +239,8 @@ def trim_silk(brd):
         for item in list(fp.GraphicalItems()):
             if item.GetLayer() != silk:
                 continue
+            if isinstance(item, pcbnew.PCB_SHAPE) and item.GetWidth() < MM(SILK_STROKE):
+                item.SetWidth(MM(SILK_STROKE))          # the fab's thinnest printable line
             bb = item.GetBoundingBox()
             bb.Inflate(MM(0.2))
             off_board = not edge.Contains(item.GetBoundingBox())
@@ -216,15 +248,23 @@ def trim_silk(brd):
                 fp.Remove(item)
 
 
+def set_project_severities():
+    """The footprints differ from their library copies on purpose (trim_silk), so DRC need not say so."""
+    pro = HERE / "led-board.kicad_pro"
+    data = json.loads(pro.read_text(encoding="utf-8"))
+    data["board"]["design_settings"]["rule_severities"]["lib_footprint_mismatch"] = "ignore"
+    pro.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
 def write_rules():
-    """Project DRC rules beyond the board setup's: the switch's own locating holes sit closer to its pads
-    than the board-wide hole clearance (its land pattern), and the wire pads may take one thermal spoke
-    where the USB pair passes them."""
+    """Project DRC rules beyond the board setup's: the switch's own locating holes may sit at JLCPCB's
+    0.2 mm minimum from its (trimmed) pads rather than the board-wide 0.25 mm, and the wire pads may take
+    one thermal spoke where the USB pair passes them."""
     (HERE / "led-board.kicad_dru").write_text(
         "(version 1)\n"
         "(rule \"SW1 land pattern\"\n"
         "  (condition \"A.memberOfFootprint('SW1') && B.memberOfFootprint('SW1')\")\n"
-        "  (constraint hole_clearance (min 0.05mm)))\n"
+        "  (constraint hole_clearance (min 0.2mm)))\n"
         "(rule \"wire pads\"\n"
         "  (condition \"A.memberOfFootprint('J2') || A.memberOfFootprint('J3')\")\n"
         "  (constraint min_resolved_spokes 1))\n")
@@ -256,7 +296,7 @@ def add_text(brd, text, x, y, back=True, size=0.8, rot=0):
     t.SetPosition(pt(x, y))
     t.SetLayer(pcbnew.B_SilkS if back else pcbnew.F_SilkS)
     t.SetTextSize(pt(size, size))
-    t.SetTextThickness(MM(0.15))
+    t.SetTextThickness(MM(SILK_STROKE))
     t.SetTextAngleDegrees(rot)
     if back:
         t.SetMirrored(True)
@@ -305,6 +345,7 @@ def main():
     write_rules()
     add_silkscreen(brd)
     pcbnew.SaveBoard(str(PCB), brd)
+    set_project_severities()
     print(f"wrote {PCB.relative_to(HERE.parents[1])}")
     if len(sys.argv) > 1:
         dump(brd, sys.argv[1])

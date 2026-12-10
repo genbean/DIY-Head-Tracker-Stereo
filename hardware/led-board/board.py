@@ -210,6 +210,12 @@ NETS = _nets(
 _BY_REF = {p.ref: p for p in PARTS}
 
 
+def sym_uuid(ref: str) -> str:
+    """The schematic symbol's UUID, also the board footprint's path, so the two stay linked."""
+    import uuid
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"diy-head-tracker/led-board/{ref}"))
+
+
 def rc(r_ref: str, c_ref: str) -> float:
     """Time constant (s) of a resistor and capacitor from PARTS."""
     return _BY_REF[r_ref].ohms * _BY_REF[c_ref].farads
@@ -285,8 +291,13 @@ PLACE: dict[str, tuple[float, float, float]] = {
 for _ref, (_x, _y, _r) in PLACE.items():
     _BY_REF[_ref].x, _BY_REF[_ref].y, _BY_REF[_ref].rot = _x, _y, _r
 
-# SW1's two pads numbered 1 are joined inside the switch: only the left one is wired.
-UNWIRED_PADS = {("SW1", "1", 1)}
+# Pads trimmed from KiCad's land pattern, mm off each side in board terms: (ref, num): (outer, top, bottom).
+# "outer" is the side away from the footprint's centre in X. SW1's locating holes sit 0.075 mm from pad 1
+# and 0.15 mm from the mounting pads; JLCPCB's standard process wants 0.2 mm of copper clear of a hole,
+# and 0.3 mm clear of the board edge.
+PAD_TRIM = {("SW1", "1"): (0.13, 0.0, 0.0), ("SW1", "MP"): (0.0, 0.06, 0.06)}
+# Pins left unconnected on purpose, by (ref, pad): their symbol pin names
+NC_PINS = {("U1", "5"): "Q", ("U2", "1"): "NC"}
 
 P = pad_at
 _W_PWR = 0.5         # VBUS, CAM_5V, string currents
@@ -303,7 +314,8 @@ TRACKS: list[tuple[str, str, float, list[tuple[float, float]]]] = [
     ("VBUS", "B.Cu", _W_PWR, [P("J2", "1"), (-9.0, 3.6), (-6.4, 3.6), (-5.5625, 2.9), P("C1", "1"),
                               (-4.3, 2.2), (-3.5, 1.4), (-3.5, -1.2)]),
     ("VBUS", "F.Cu", _W_PWR, [(-3.5, -1.2), (-3.5, -4.6)]),
-    ("VBUS", "F.Cu", _W_PWR, [(-17.15, -4.6), (10.0, -4.6), (10.0, -3.4)]),
+    ("VBUS", "F.Cu", _W_PWR, [(-17.15, -4.6), (-3.5, -4.6)]),
+    ("VBUS", "F.Cu", _W_PWR, [(-3.5, -4.25), (10.0, -4.25), (10.0, -3.4)]),
     ("VBUS", "B.Cu", _W_SIG, [(-9.6, -4.6), P("U1", "8"), P("U1", "7")]),
     ("VBUS", "B.Cu", _W_SIG, [(-9.45, -3.0), P("C3", "1")]),
     ("VBUS", "B.Cu", _W_SIG, [(-9.6, -4.6), (-8.3125, -5.9), P("C5", "1"), P("U2", "5")]),
@@ -323,7 +335,9 @@ TRACKS: list[tuple[str, str, float, list[tuple[float, float]]]] = [
     ("BTN", "B.Cu", _W_SIG, [P("U2", "2"), (-3.0, -6.0), (-2.95, -4.9), (-1.225, -4.9), (-1.225, -5.35)]),
     ("BTN", "B.Cu", _W_SIG, [P("R12", "1"), P("C4", "1")]),
     ("BTN", "B.Cu", _W_SIG, [(-15.28, -6.55), (-15.28, -5.5)]),
-    ("BTN", "F.Cu", _W_SIG, [(-15.28, -5.5), (-2.95, -5.5)]),
+    ("BTN", "F.Cu", _W_SIG, [(-15.28, -5.5), (-2.95, -5.5), (-2.55, -5.1), (2.3, -5.1)]),
+    # SW1's second pad 1 (joined to the first inside the switch, wired too so the netlist matches)
+    ("BTN", "B.Cu", _W_SIG, [P("SW1", "1", 1), (2.3, -5.1)]),
     ("CLK", "B.Cu", _W_SIG, [P("U2", "4"), (-5.6, -4.2), P("U1", "1")]),
     ("CLR_N", "B.Cu", _W_SIG, [P("U1", "6"), (-10.3, -1.975), (-10.6, -1.65), (-19.06, -1.65),
                                (-19.06, -2.5)]),
@@ -356,23 +370,24 @@ TRACKS: list[tuple[str, str, float, list[tuple[float, float]]]] = [
     ("GND", "B.Cu", _W_SIG, [P("R4", "2"), (-9.7, 2.75)]),
 ]
 # Silkscreen text: (text, x, y, back, size mm, rotation). Pin names on both sides of the wire pads, a
-# "K" by every LED's cathode on both sides.
-_PIN_NAMES = ("5V", "D-", "D+", "GND")
+# "K" by every LED's cathode on both sides (bar D3's back, which U1 would hide). Two-character pin names
+# ("0V" is ground) so 1.0 mm text stays apart on the 2.54 mm pitch.
+_PIN_NAMES = ("5V", "D-", "D+", "0V")
 SILK: list[tuple[str, float, float, bool, float, float]] = [
-    ("USB IN", -6.35, 3.6, False, 0.8, 0), ("TO CAMERA", 6.35, 3.6, False, 0.8, 0),
-    *[(name, P(j, str(i + 1))[0], 5.0 if not back else 4.5, back, 0.8, 0)
+    ("USB IN", -6.35, 3.86, False, 1.0, 0), ("TO CAMERA", 6.35, 3.86, False, 1.0, 0),
+    *[(name, P(j, str(i + 1))[0], 5.18 if not back else 4.5, back, 1.0, 0)
       for j in ("J2", "J3") for i, name in enumerate(_PIN_NAMES) for back in (False, True)],
-    *[("K", P(d, "1")[0], -3.7, False, 0.8, 0) for d in ("D1", "D2", "D3", "D4")],
-    ("K", P("D5", "1")[0], -2.8, False, 0.8, 0),
-    ("K", P("D1", "1")[0], 1.6, True, 0.8, 0), ("K", P("D2", "1")[0], 1.6, True, 0.8, 0),
-    ("K", P("D3", "1")[0], -1.6, True, 0.8, 0), ("K", P("D4", "1")[0], 1.6, True, 0.8, 0),
-    ("K", P("D5", "1")[0], -1.6, True, 0.8, 0),
+    *[("K", P(d, "1")[0], -3.7, False, 1.0, 0) for d in ("D1", "D2", "D3", "D4")],
+    ("K", P("D5", "1")[0], -2.8, False, 1.0, 0),
+    ("K", P("D1", "1")[0], 1.6, True, 1.0, 0), ("K", P("D2", "1")[0], 1.6, True, 1.0, 0),
+    ("K", P("D4", "1")[0], 1.6, True, 1.0, 0),
+    ("K", P("D5", "1")[0], -1.6, True, 1.0, 0),
 ]
 
 VIAS: list[tuple[str, float, float]] = [
     ("VBUS", -3.5, -1.2), ("VBUS", 10.0, -3.4), ("VBUS", -9.6, -4.6), ("VBUS", -12.3, -4.6),
     ("VBUS", -17.15, -4.6),
-    ("BTN", -15.28, -5.5), ("BTN", -2.95, -5.5), ("LED_MID1", 11.25, -3.0),
+    ("BTN", -15.28, -5.5), ("BTN", -2.95, -5.5), ("BTN", 2.3, -5.1), ("LED_MID1", 11.25, -3.0),
     ("SENSE1", 16.55, -3.0), ("SENSE1", 21.85, -4.6),
     ("SENSE2", -12.6, 4.4), ("SENSE2", -22.1, 5.0),
     ("GND", -4.4, -0.9), ("GND", 0.0, -3.4), ("GND", 0.9, 3.9), ("GND", 14.9, -7.35), ("GND", 12.3, -3.0),

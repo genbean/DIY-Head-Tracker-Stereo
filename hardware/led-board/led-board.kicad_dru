@@ -1,7 +1,7 @@
 (version 1)
 (rule "SW1 land pattern"
   (condition "A.memberOfFootprint('SW1') && B.memberOfFootprint('SW1')")
-  (constraint hole_clearance (min 0.05mm)))
+  (constraint hole_clearance (min 0.2mm)))
 (rule "wire pads"
   (condition "A.memberOfFootprint('J2') || A.memberOfFootprint('J3')")
   (constraint min_resolved_spokes 1))

@@ -176,10 +176,38 @@ def test_usb_pair_routing():
         assert length <= 20.0, (net, length)
 
 
+def test_rules_within_jlcpcb_standard_process():
+    """The board's own rules are no tighter than JLCPCB's cheapest 2-layer process, so DRC passing means
+    the board needs no paid upgrade: 0.127 mm track and gap, 0.3 mm drill, 0.15 mm via ring, 0.3 mm copper
+    to edge, 0.5 mm between holes, 1.0 mm / 0.153 mm silkscreen text."""
+    ds = json.loads((HERE / "led-board.kicad_pro").read_text())["board"]["design_settings"]
+    r = ds["rules"]
+    assert r["min_clearance"] >= 0.127 and r["min_track_width"] >= 0.127
+    assert r["min_through_hole_diameter"] >= 0.3
+    assert (r["min_via_diameter"] - r["min_through_hole_diameter"]) / 2 >= 0.15
+    assert r["min_copper_edge_clearance"] >= 0.3
+    assert r["min_hole_to_hole"] >= 0.5
+    assert r["min_text_height"] >= 1.0 and r["min_text_thickness"] >= 0.153
+    assert r["min_silk_clearance"] >= 0.15
+    text = PCB.read_text()
+    vias = re.findall(r"\(via\s+\(at [^)]*\)\s+\(size ([\d.]+)\)\s+\(drill ([\d.]+)\)", text)
+    assert vias and all(float(s) >= 0.6 and float(d) >= 0.3 for s, d in vias)
+
+
 @pytest.mark.skipif(not pathlib.Path(KICAD_CLI).exists(), reason="needs KiCad 9")
 def test_drc_clean(tmp_path):
     out = tmp_path / "drc.json"
-    subprocess.run([KICAD_CLI, "pcb", "drc", "--format", "json", "--severity-all", "-o", str(out), str(PCB)],
-                   check=True, capture_output=True)
+    subprocess.run([KICAD_CLI, "pcb", "drc", "--format", "json", "--severity-all", "--schematic-parity",
+                    "-o", str(out), str(PCB)], check=True, capture_output=True)
     r = json.loads(out.read_text())
     assert r["violations"] == [] and r["unconnected_items"] == [], r
+    assert r["schematic_parity"] == [], r["schematic_parity"]
+
+
+@pytest.mark.skipif(not pathlib.Path(KICAD_CLI).exists(), reason="needs KiCad 9")
+def test_erc_clean(tmp_path):
+    out = tmp_path / "erc.json"
+    subprocess.run([KICAD_CLI, "sch", "erc", "--format", "json", "--severity-all", "-o", str(out),
+                    str(HERE / "led-board.kicad_sch")], check=True, capture_output=True)
+    r = json.loads(out.read_text())
+    assert all(s["violations"] == [] for s in r["sheets"]), r

@@ -1,4 +1,5 @@
 /target
+/game-dlls/target
 /testdata/downloads
 /reports/landmark_test/*/frames
 __pycache__/

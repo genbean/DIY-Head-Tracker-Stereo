@@ -65,6 +65,8 @@ fn central(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
                     let txt = format!("{:+7.2} {}", sh.out[a], UNITS[a]);
                     let col = if sh.track.lost { ui.visuals().weak_text_color() } else { ui.visuals().strong_text_color() };
                     ui.label(RichText::new(txt).monospace().size(big).color(col));
+                    ui.label(RichText::new(format!("game {:+.1}", sh.mapped[a])).weak().size(12.0))
+                        .on_hover_text("After the response curves (Curves tab)");
                 });
             });
         }
@@ -171,7 +173,7 @@ fn side_panel(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
                 ("Landmarks", t.landmarks, "Face landmark model, both lenses"),
                 ("Patch refinement", t.refine, "Sub-pixel matching between lenses"),
                 ("Pose solve", t.pose, ""),
-                ("Arrival to UDP send", t.latency, "Total time from frame arrival to the pose being sent"),
+                ("Arrival to output", t.latency, "Total time from frame arrival to the pose reaching the game"),
             ] {
                 let r = row(ui, name, |ui| ui.label(value(format!("{v:6.2} ms"))));
                 if !tip.is_empty() {
@@ -185,20 +187,31 @@ fn side_panel(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
         });
     });
 
-    card(ui, "opentrack output", |ui| {
-        form(ui, "udp", SIDE_LABEL_W, |ui| {
+    card(ui, "Output", |ui| {
+        form(ui, "outputs", SIDE_LABEL_W, |ui| {
+            row(ui, "Games", |ui| {
+                let g = &sh.game;
+                let (txt, col) = if !app.settings.game_output {
+                    ("off (see Settings)".to_string(), ui.visuals().weak_text_color())
+                } else if g.error.is_some() {
+                    ("problem (see Settings)".to_string(), Color32::from_rgb(255, 120, 80))
+                } else if let Some((_, name)) = &g.game {
+                    (name.clone(), Color32::from_rgb(90, 220, 110))
+                } else {
+                    ("ready, no TrackIR game yet".to_string(), ui.visuals().text_color())
+                };
+                ui.add(egui::Label::new(RichText::new(txt).color(col)).truncate())
+            });
             if app.settings.udp_enabled {
-                row(ui, "Sending to", |ui| ui.label(value(format!("{}:{}", app.settings.udp_host, app.settings.udp_port))));
+                row(ui, "UDP to", |ui| ui.label(value(format!("{}:{}", app.settings.udp_host, app.settings.udp_port))));
                 row(ui, "Packets sent", |ui| ui.label(value(sh.udp_sent.to_string())));
-            } else {
-                row(ui, "UDP", |ui| ui.label("off (see Settings)"));
             }
         });
         if let Some(e) = &sh.udp_error {
             ui.label(RichText::new(e).color(Color32::from_rgb(255, 150, 110)));
         }
         ui.add_space(4.0);
-        hint(ui, format!("In opentrack choose Input: \"UDP over network\", port {}.", app.settings.udp_port));
+        hint(ui, "freetrack games don't report their name; if the view moves in the game, it's working.");
     });
 
     card(ui, "Jitter test", |ui| {

@@ -1,8 +1,8 @@
 [package]
 name = "stereo-headtracker"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
-description = "Marker-less stereo face tracker for flight sims, outputs to opentrack UDP"
+description = "Marker-less stereo face tracker for flight sims, with built-in TrackIR / freetrack output"
 license = "MIT"
 
 [dependencies]
@@ -31,6 +31,10 @@ features = [
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
+    "Win32_System_Memory",
+    "Win32_System_Registry",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
 ]
 
 [profile.release]
@@ -47,3 +51,8 @@ opt-level = 3
 [[bin]]
 name = "StereoHeadTracker"
 path = "src/app/main.rs"
+
+# Stand-in process: some TrackIR games only enable head tracking when TrackIR.exe is running.
+[[bin]]
+name = "TrackIR"
+path = "src/trackir/main.rs"

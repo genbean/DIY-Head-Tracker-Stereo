@@ -5,6 +5,8 @@ use crate::App;
 use eframe::egui::{self, Color32, RichText};
 use stereo_headtracker::capture::{list_devices, CameraControl};
 use stereo_headtracker::filter::OneEuroParams;
+use stereo_headtracker::game::GameProtocol;
+use stereo_headtracker::gamelist;
 use stereo_headtracker::pipeline::Cmd;
 use stereo_headtracker::settings::{self, binding_name, ModePref, Settings, SourceKind};
 use stereo_headtracker::source::SourceStatus;
@@ -178,23 +180,62 @@ fn smoothing(app: &mut App, ui: &mut egui::Ui) {
             });
         });
         ui.add_space(4.0);
-        hint(ui, "Steadiness: lower is steadier when you hold still. Response: higher means less lag when you move quickly. opentrack can filter as well; if you use its filter, turn this one down.");
+        hint(ui, "Steadiness: lower is steadier when you hold still. Response: higher means less lag when you move quickly.");
     });
 }
 
 fn output(app: &mut App, ui: &mut egui::Ui) {
+    let game = app.handle.shared.lock().unwrap().game.clone();
+    let info = app.game_list_info.get_or_insert_with(gamelist::summary);
+    let list = match &info.updated {
+        Some(d) => format!("{} games ({} encrypted), opentrack list from {d}", info.games, info.encrypted),
+        None => format!("{} games ({} encrypted), built-in list", info.games, info.encrypted),
+    };
+    let checking = app.game_list_rx.is_some();
+    let status = app.game_list_status.clone();
+    let mut check_now = false;
     let s = &mut app.settings;
-    card(ui, "Output to opentrack", |ui| {
-        form(ui, "out", LABEL_W, |ui| {
-            row(ui, "UDP", |ui| {
-                ui.checkbox(&mut s.udp_enabled, "Send pose to opentrack");
+    card(ui, "Game output", |ui| {
+        form(ui, "game", LABEL_W, |ui| {
+            row(ui, "Send to games", |ui| {
+                ui.checkbox(&mut s.game_output, "TrackIR / freetrack");
             });
-            row(ui, "Host", |ui| {
-                ui.add(egui::TextEdit::singleline(&mut s.udp_host).desired_width(140.0));
-                ui.add_space(8.0);
-                ui.label("Port");
-                ui.add(egui::DragValue::new(&mut s.udp_port).range(1..=65535));
+            row(ui, "Protocol", |ui| {
+                ui.add_enabled_ui(s.game_output, |ui| {
+                    ui.radio_value(&mut s.game_protocol, GameProtocol::Both, "Both");
+                    ui.radio_value(&mut s.game_protocol, GameProtocol::TrackIr, "TrackIR");
+                    ui.radio_value(&mut s.game_protocol, GameProtocol::Freetrack, "freetrack");
+                });
             });
+            row(ui, "Status", |ui| {
+                let (txt, col) = if !s.game_output {
+                    ("Off".to_string(), Color32::GRAY)
+                } else if let Some(e) = &game.error {
+                    (format!("Problem: {e}"), Color32::from_rgb(255, 120, 80))
+                } else if let Some((id, name)) = &game.game {
+                    (format!("Connected: {name} ({id})"), Color32::from_rgb(90, 220, 110))
+                } else if game.active {
+                    ("Ready, waiting for a game".to_string(), Color32::LIGHT_BLUE)
+                } else {
+                    ("Starting...".to_string(), Color32::LIGHT_BLUE)
+                };
+                ui.add(egui::Label::new(RichText::new(txt).color(col)).wrap());
+            });
+            row(ui, "TrackIR game list", |ui| {
+                ui.add(egui::Label::new(list).wrap());
+            });
+            row(ui, "", |ui| {
+                ui.checkbox(&mut s.game_list_check, "Check opentrack's list for updates")
+                    .on_hover_text("At start, at most once a day. Fetches the list from GitHub; nothing is sent about you or your games.");
+                if ui.add_enabled(!checking, egui::Button::new("Check now")).clicked() {
+                    check_now = true;
+                }
+            });
+            if !status.is_empty() {
+                row(ui, "", |ui| {
+                    ui.add(egui::Label::new(RichText::new(&status).weak()).wrap());
+                });
+            }
             row(ui, "Invert position", |ui| {
                 for k in 0..3 {
                     ui.checkbox(&mut s.invert[k], ["X", "Y", "Z"][k]);
@@ -207,8 +248,30 @@ fn output(app: &mut App, ui: &mut egui::Ui) {
             });
         });
         ui.add_space(4.0);
-        hint(ui, "Sent as X+ right, Y+ up, Z+ back (away from the screen); yaw+ turn left, pitch+ look up, roll+ tilt left. Flip an axis here or in opentrack's Output settings. In opentrack choose Input: \"UDP over network\" with the same port.");
+        hint(ui, "Start this program before the game. Games that support TrackIR or freetrack (DCS, MSFS, X-Plane, IL-2, iRacing, Elite Dangerous, ETS2, Arma...) pick up head tracking by themselves; TrackIR games show their name above once connected. Set how far the view turns in the Curves tab. Close opentrack or TrackIR software while this runs: only one tracker can feed games at a time.");
+        if !game.dll_dir.is_empty() {
+            ui.add_space(2.0);
+            hint(ui, format!("Game DLLs: {}", game.dll_dir));
+        }
     });
+    card(ui, "UDP output (optional)", |ui| {
+        form(ui, "udp", LABEL_W, |ui| {
+            row(ui, "UDP", |ui| {
+                ui.checkbox(&mut s.udp_enabled, "Also send by UDP");
+            });
+            row(ui, "Host", |ui| {
+                ui.add_enabled(s.udp_enabled, egui::TextEdit::singleline(&mut s.udp_host).desired_width(140.0));
+                ui.add_space(8.0);
+                ui.label("Port");
+                ui.add_enabled(s.udp_enabled, egui::DragValue::new(&mut s.udp_port).range(1..=65535));
+            });
+        });
+        ui.add_space(4.0);
+        hint(ui, "Only needed to feed another program, such as opentrack (Input: \"UDP over network\"). Sends the head pose without curves: X+ right, Y+ up, Z+ back (cm); yaw+ turn right, pitch+ look up, roll+ tilt right (degrees).");
+    });
+    if check_now {
+        app.check_game_list();
+    }
 }
 
 fn recenter_key(app: &mut App, ui: &mut egui::Ui) {
@@ -289,9 +352,9 @@ pub fn help(ui: &mut egui::Ui) {
                 "Plug in the stereo camera and mount it on top of the monitor, lenses level, facing you.",
                 "Calibration tab: print the board, capture about 20 poses, run the calibration and save it.",
                 "In a dark pit, light your face with the 850 nm IR LEDs; set a short manual exposure in Settings.",
-                "Start opentrack. Input: \"UDP over network\", port 4242. Output: freetrack 2.0 / TrackIR for your sim.",
+                "Leave this program running and start your sim. Games with TrackIR or freetrack support connect by themselves (Settings > Game output shows which one).",
                 "Sit normally, look at the centre of the screen and press Recenter (or your recenter key).",
-                "Use opentrack's Mapping curves to set how far the view turns.",
+                "Curves tab: set how far the view turns for a given head movement.",
             ]
             .iter()
             .enumerate()
@@ -303,7 +366,7 @@ pub fn help(ui: &mut egui::Ui) {
             }
         });
         card(ui, "How it works", |ui| {
-            ui.add(egui::Label::new("Each frame, a face detector and the MediaPipe 478-point face landmark model run on both lenses (on the GPU through DirectML). Only rigid points are used for pose: eye corners, nose, cheekbones and lower forehead - not lips, jaw, eyebrows or eyelids, so talking and blinking don't move the view. At Recenter those points are triangulated into a 3D model of your face. Each frame the head pose is found by minimising the reprojection error of that model in both images at once, with robust weights that ignore bad points. A One-Euro filter then smooths it, and six numbers go to opentrack by UDP.").wrap());
+            ui.add(egui::Label::new("Each frame, a face detector and the MediaPipe 478-point face landmark model run on both lenses (on the GPU through DirectML). Only rigid points are used for pose: eye corners, nose, cheekbones and lower forehead - not lips, jaw, eyebrows or eyelids, so talking and blinking don't move the view. At Recenter those points are triangulated into a 3D model of your face. Each frame the head pose is found by minimising the reprojection error of that model in both images at once, with robust weights that ignore bad points. A One-Euro filter then smooths it, the response curves shape it, and the result goes to the game through the TrackIR and freetrack interfaces (the same way opentrack does it).").wrap());
         });
         card(ui, "If tracking is poor", |ui| {
             for t in [
@@ -319,7 +382,7 @@ pub fn help(ui: &mut egui::Ui) {
             }
         });
         card(ui, "Licences", |ui| {
-            ui.add(egui::Label::new("Face models: Google MediaPipe Face Detection and Face Landmarker, Apache-2.0 (see models\\README.md and LICENSE-Apache-2.0.txt). ONNX Runtime: MIT. DirectML: Microsoft redistributable.").wrap());
+            ui.add(egui::Label::new("Face models: Google MediaPipe Face Detection and Face Landmarker, Apache-2.0 (see models\\README.md and LICENSE-Apache-2.0.txt). ONNX Runtime: MIT. DirectML: Microsoft redistributable. Game output ported from opentrack / FaceTrackNoIR (ISC licence, see LICENSE-ISC-opentrack.txt). TrackIR is a trademark of NaturalPoint, which does not endorse this program.").wrap());
             ui.add_space(GAP / 2.0);
             hint(ui, format!("Version {}", env!("CARGO_PKG_VERSION")));
         });

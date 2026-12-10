@@ -11,16 +11,21 @@ $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
 Write-Host "Stereo Head Tracker $version"
 
 # 1. build
-cargo build --release --bin StereoHeadTracker --bin make_boards
+cargo build --release --bin StereoHeadTracker --bin TrackIR --bin make_boards
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 $rel = Join-Path $root 'target\release'
+# the DLLs games load, with the C runtime linked in (games may not have it)
+cargo build --release --manifest-path game-dlls\Cargo.toml --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+crt-static']"
+if ($LASTEXITCODE -ne 0) { throw 'game DLL build failed' }
+$dlls = Join-Path $root 'game-dlls\target\release'
 
 # 2. stage
 $dist = Join-Path $root 'dist'
 $stage = Join-Path $dist 'stage'
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage, "$stage\models", "$stage\licenses" | Out-Null
-Copy-Item "$rel\StereoHeadTracker.exe", "$rel\DirectML.dll" $stage
+Copy-Item "$rel\StereoHeadTracker.exe", "$rel\DirectML.dll", "$rel\TrackIR.exe" $stage
+Copy-Item "$dlls\NPClient64.dll", "$dlls\freetrackclient64.dll" $stage
 
 # Visual C++ runtime, app-local
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'

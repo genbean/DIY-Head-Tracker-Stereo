@@ -20,6 +20,10 @@ vcruntime140.dll, vcruntime140_1.dll, msvcp140.dll, msvcp140_1.dll
   Microsoft Visual C++ Redistributable runtime, deployed app-local as permitted by the
   Visual Studio redistribution terms. Copyright (c) Microsoft Corporation.
 
+Game output (NPClient64.dll, freetrackclient64.dll, TrackIR.exe, the TrackIR game table)
+  Ported from opentrack / FaceTrackNoIR. ISC licence (see LICENSE-ISC-opentrack.txt).
+  TrackIR is a trademark of NaturalPoint, Inc., which does not endorse this program.
+
 Rust crates compiled into StereoHeadTracker.exe
   Including egui/eframe, egui_plot, nalgebra, serde, image, zune-jpeg and windows-rs, under
   MIT and/or Apache-2.0 licences (see LICENSE-Apache-2.0.txt for the Apache text).

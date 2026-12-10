@@ -39,11 +39,12 @@ def test_led_strings_on_camera_rail():
     n = NET()
     assert n[("D1", "2")] == n[("D3", "2")] == n[("R1", "1")] == "CAM_5V"
     assert n[("D1", "1")] == n[("D2", "2")] == "LED_MID1"
-    assert n[("D2", "1")] == n[("Q1", "3")] == "PASS_C1"
-    assert n[("Q1", "2")] == n[("Q2", "1")] == "SENSE1"
+    # pass transistors are BCX56 in SOT-89: 1 B, 2 C (tab), 3 E; sense transistors SOT-23: 1 B, 2 E, 3 C
+    assert n[("D2", "1")] == n[("Q1", "2")] == "PASS_C1"
+    assert n[("Q1", "3")] == n[("Q2", "1")] == "SENSE1"
     assert n[("D3", "1")] == n[("D4", "2")] == "LED_MID2"
-    assert n[("D4", "1")] == n[("Q3", "3")] == "PASS_C2"
-    assert n[("Q3", "2")] == n[("Q4", "1")] == "SENSE2"
+    assert n[("D4", "1")] == n[("Q3", "2")] == "PASS_C2"
+    assert n[("Q3", "3")] == n[("Q4", "1")] == "SENSE2"
 
 
 def test_indicator_on_camera_rail():
@@ -86,8 +87,26 @@ def test_soft_start():
     assert 0.0005 <= B.rc("R10", "C2") <= 0.005
 
 
-def test_parts_have_lcsc_when_assembled():
+def test_every_bought_part_has_a_mouser_number():
+    """Everything is bought from Mouser except the user's IR LEDs, and the pads and jumpers (copper only)."""
     for p in B.PARTS:
-        hand = p.ref.startswith(("D", "J"))       # LEDs, wire pads, solder jumpers (JP)
-        assert (p.lcsc is None) == hand, p
+        supplied = p.ref in ("D1", "D2", "D3", "D4") or p.ref.startswith("J")
+        assert (p.mouser is None) == supplied, p
+        assert (p.mpn is None) == supplied, p
         assert p.side == ("front" if p.ref.startswith("D") else "back"), p
+
+
+HAND_SOLDER_FOOTPRINTS = {
+    "Resistor_SMD:R_0805_2012Metric_Pad1.20x1.40mm_HandSolder",
+    "Capacitor_SMD:C_0805_2012Metric_Pad1.18x1.45mm_HandSolder",
+    "Package_TO_SOT_SMD:SOT-23", "Package_TO_SOT_SMD:SOT-23-5", "Package_TO_SOT_SMD:SOT-89-3",
+    "Package_SO:TSSOP-8_3x3mm_P0.65mm",
+    "Button_Switch_SMD:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010",
+}
+
+
+def test_surface_parts_are_hand_solderable():
+    """Hand assembly: 0805 passives with hand-solder pads, nothing finer than 0.65 mm pitch."""
+    for p in B.PARTS:
+        if p.ref.startswith(("R", "C", "Q", "U", "SW")):
+            assert p.footprint in HAND_SOLDER_FOOTPRINTS, p

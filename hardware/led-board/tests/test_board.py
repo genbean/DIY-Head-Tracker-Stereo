@@ -1,6 +1,18 @@
-"""Checks on the IR LED and power board: circuit maths and topology (board.py), and later its KiCad
-files and the camera pod it fits."""
+"""Checks on the IR LED and power board: circuit maths and topology (board.py), its KiCad board and the
+camera pod it fits."""
+import json
+import pathlib
+import re
+import subprocess
+
+import pytest
+
 import board as B
+
+KICAD_CLI = "%LOCALAPPDATA%/Programs/KiCad/9.0/bin/kicad-cli.exe"
+HERE = pathlib.Path(B.__file__).parent
+PCB = HERE / "led-board.kicad_pcb"
+SCAD = HERE.parent / "camera" / "camera.scad"
 
 
 def NET():
@@ -30,21 +42,42 @@ def test_every_pad_on_one_net():
 
 
 def test_every_part_pad_is_connected():
-    """No part has a pad left off the netlist (SW1 and the jumpers included)."""
+    """No part has a pad left off the netlist (SW1 and the wire pads included)."""
     on_nets = {ref for ref, _ in (rp for pads in B.NETS.values() for rp in pads)}
     assert on_nets == {p.ref for p in B.PARTS}
 
 
 def test_led_strings_on_camera_rail():
+    """Each string starts at its inner LED's anode, so both strings end at an outer LED, next to their
+    driver parts at the board's ends (string 1: D2 then D1; string 2: D3 then D4)."""
     n = NET()
-    assert n[("D1", "2")] == n[("D3", "2")] == n[("R1", "1")] == "CAM_5V"
-    assert n[("D1", "1")] == n[("D2", "2")] == "LED_MID1"
+    assert n[("D2", "2")] == n[("D3", "2")] == "CAM_5V"
+    # base resistors hang off each string's middle node, beside the driver
+    assert n[("D2", "1")] == n[("D1", "2")] == n[("R1", "1")] == "LED_MID1"
+    assert n[("R1", "2")] == n[("Q1", "1")] == n[("Q2", "3")] == "PASS_B1"
+    assert n[("R2", "1")] == "LED_MID2" and n[("R2", "2")] == n[("Q3", "1")] == "PASS_B2"
     # pass transistors are BCX56 in SOT-89: 1 B, 2 C (tab), 3 E; sense transistors SOT-23: 1 B, 2 E, 3 C
-    assert n[("D2", "1")] == n[("Q1", "2")] == "PASS_C1"
+    assert n[("D1", "1")] == n[("Q1", "2")] == "PASS_C1"
     assert n[("Q1", "3")] == n[("Q2", "1")] == "SENSE1"
     assert n[("D3", "1")] == n[("D4", "2")] == "LED_MID2"
     assert n[("D4", "1")] == n[("Q3", "2")] == "PASS_C2"
     assert n[("Q3", "3")] == n[("Q4", "1")] == "SENSE2"
+
+
+def test_current_set_by_one_sense_resistor():
+    """Hand assembly: each string has one sense resistor, fitted for 60 mA and swapped for 40 or 90 mA
+    (no solder jumpers, no parallel options)."""
+    n = NET()
+    assert not [p for p in B.PARTS if p.ref.startswith("JP")]
+    for s, ref in ((1, "R3"), (2, "R4")):
+        assert {n[(ref, "1")], n[(ref, "2")]} == {f"SENSE{s}", "GND"}, ref
+        assert {r for r, _ in B.NETS[f"SENSE{s}"]} == {ref, ("Q1", "Q3")[s - 1], ("Q2", "Q4")[s - 1]}
+    ohms = {p.ref: p.ohms for p in B.PARTS}
+    assert ohms["R3"] == ohms["R4"] == B.SENSE_OHMS[60]
+    assert sorted(B.SENSE_OHMS) == [40, 60, 90]
+    for ohm in B.SENSE_OHMS.values():
+        assert ohm in B.E24, ohm                     # standard values the user can buy
+    assert not [p for p in B.PARTS if p.dnp]
 
 
 def test_indicator_on_camera_rail():
@@ -57,7 +90,7 @@ def test_indicator_on_camera_rail():
 
 def test_only_latch_on_vbus():
     vbus = {ref for ref, _ in B.NETS["VBUS"]}
-    assert vbus == {"J2", "C1", "Q5", "R9", "C2", "U1", "C3", "R12", "U2", "C5", "R13"}
+    assert vbus == {"J2", "C1", "Q5", "C2", "U1", "C3", "R12", "U2", "C5", "R13"}
 
 
 def test_usb_passthrough():
@@ -72,9 +105,9 @@ def test_latch_toggles_and_powers_up_off():
     n = NET()
     assert n[("U1", "2")] == n[("U1", "3")] == "LATCH_QN"       # D = /Q: each clock toggles
     assert n[("U1", "6")] == "CLR_N" and n[("U1", "7")] == "VBUS"
-    assert n[("U1", "5")] == "LATCH_Q"
-    assert n[("R11", "1")] == "LATCH_Q" and n[("R11", "2")] == n[("Q6", "1")] == "Q_BASE"
-    assert n[("Q6", "3")] == "GATE_DRV" and n[("Q5", "1")] == "GATE"
+    # /Q drives the P-MOSFET's gate through the soft-start resistor: /Q high (cleared, off) -> gate at VBUS
+    assert n[("R10", "1")] == "LATCH_QN" and n[("R10", "2")] == n[("Q5", "1")] == "GATE"
+    assert {ref for ref, _ in B.NETS["GATE"]} == {"R10", "Q5", "C2"}
 
 
 def test_power_on_clear_outlasts_debounce():
@@ -88,7 +121,7 @@ def test_soft_start():
 
 
 def test_every_bought_part_has_a_mouser_number():
-    """Everything is bought from Mouser except the user's IR LEDs, and the pads and jumpers (copper only)."""
+    """Everything is bought from Mouser except the user's IR LEDs and the wire pads (copper only)."""
     for p in B.PARTS:
         supplied = p.ref in ("D1", "D2", "D3", "D4") or p.ref.startswith("J")
         assert (p.mouser is None) == supplied, p
@@ -110,3 +143,43 @@ def test_surface_parts_are_hand_solderable():
     for p in B.PARTS:
         if p.ref.startswith(("R", "C", "Q", "U", "SW")):
             assert p.footprint in HAND_SOLDER_FOOTPRINTS, p
+
+
+# ---- layout ----
+
+def scad_list(name):
+    m = re.search(rf"^{name}\s*=\s*\[([^\]]*)\]", SCAD.read_text(), re.M)
+    return tuple(float(v) for v in m.group(1).split(","))
+
+
+def test_leds_match_case():
+    """Each LED is centred (midway between its pads) on its hole in the case; the indicator on the axis."""
+    assert B.LED_X == scad_list("led_x")
+    for i, ref in enumerate(("D1", "D2", "D3", "D4")):
+        (x1, y1), (x2, y2) = B.pad_at(ref, "1"), B.pad_at(ref, "2")
+        assert abs((x1 + x2) / 2 + B.LED_X[i]) < 1e-6 and y1 == y2 == 0, ref
+    (x1, _), (x2, _) = B.pad_at("D5", "1"), B.pad_at("D5", "2")
+    assert abs((x1 + x2) / 2 - B.IND_X) < 1e-6
+
+
+def test_board_fits():
+    assert B.BOARD_W / 2 <= 24 - 0.5 and B.BOARD_H <= 16.0
+
+
+def test_usb_pair_routing():
+    pair = [t for t in B.TRACKS if t[0] in ("USB_DP", "USB_DM")]
+    assert pair and all(t[1] == "B.Cu" for t in pair)
+    assert not [v for v in B.VIAS if v[0] in ("USB_DP", "USB_DM")]
+    for net in ("USB_DP", "USB_DM"):
+        length = sum(((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
+                     for t in pair if t[0] == net for (x1, y1), (x2, y2) in zip(t[3], t[3][1:]))
+        assert length <= 20.0, (net, length)
+
+
+@pytest.mark.skipif(not pathlib.Path(KICAD_CLI).exists(), reason="needs KiCad 9")
+def test_drc_clean(tmp_path):
+    out = tmp_path / "drc.json"
+    subprocess.run([KICAD_CLI, "pcb", "drc", "--format", "json", "--severity-all", "-o", str(out), str(PCB)],
+                   check=True, capture_output=True)
+    r = json.loads(out.read_text())
+    assert r["violations"] == [] and r["unconnected_items"] == [], r

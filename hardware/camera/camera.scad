@@ -221,7 +221,7 @@ kn_t3      = 8;              // nut-side lug, with the nut pocket
 /* ---- printed M10 thumbscrews and nuts ---- */
 thr_d    = 10;               // M10 x 1.5, printed
 thr_p    = 1.5;
-thread_clear = 0.3;          // on the diameter, nut vs bolt
+thread_clear = 0.6;          // on the diameter, nut vs bolt (0.3 printed too tight to turn)
 hn_af    = 14;               // printed nut across flats
 hn_t     = 5;
 kh_d     = 20;               // knob head

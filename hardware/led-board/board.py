@@ -405,6 +405,8 @@ SILK: list[tuple[str, float, float, bool, float, float]] = [
     ("K", P("D1", "1")[0], 1.6, True, 1.0, 0), ("K", P("D2", "1")[0], -1.6, True, 1.0, 0),
     ("K", P("D4", "1")[0], 1.6, True, 1.0, 0),
     ("K", P("D5", "1")[0], -1.6, True, 1.0, 0),
+    # title along the front's top edge, either side of the button's locating holes
+    ("STEREO HEAD TRACKER", -12.95, -6.9, False, 1.0, 0), ("IR LED BOARD", 12.6, -6.9, False, 1.0, 0),
 ]
 
 # Reference designators on the silkscreen, 1.0 mm text on the part's own side: ref: (x, y, rotation), the

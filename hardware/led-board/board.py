@@ -118,7 +118,7 @@ def _c100n(ref):
 #   SKRTLAE010 72; LTL-4231N 33k; Yageo RC0805FR-07 resistors 33k+; GRM21BR61E106KA73L 3.3M;
 #   CL21B104KBCNNNC 19k; C0805C105K3RACTU 504k. RC0805FR-0710RL (the fitted 10 ohm) about 300k per a stock
 #   aggregator; the optional 15 ohm and 6.8 ohm swaps (fab/mouser_bom.csv) were not checked.
-# The IR LEDs (D1-D4, Vishay TSHG6400) are the user's own.
+# The IR LEDs (D1-D4, Vishay TSHG6400) are bought separately, so they are not on the Mouser BOM.
 PARTS: list[Part] = [
     # IR LEDs (the user's) and the green indicator
     Part("D1", "TSHG6400", LED5, None, None, "front"),

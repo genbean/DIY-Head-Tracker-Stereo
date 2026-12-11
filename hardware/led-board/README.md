@@ -39,7 +39,7 @@ The BOM includes two of each swap value.
 | Everything else on the board | Mouser: upload `fab/mouser_bom.csv` to Mouser's BOM tool. It includes spares and the swap resistors. |
 | One green 3 mm LED | On the Mouser BOM (LTL-4231N) |
 | 4-wire flat cable | Under 60 mm per board |
-| 4 × TSHG6400 IR LEDs | You already have them |
+| 4 × TSHG6400 IR LEDs | Not on the Mouser BOM: buy them separately |
 
 **JLCPCB settings:** 2 layers, 1.6 mm, HASL, any colour. Leave everything else at the default. The design fits JLCPCB's standard (cheapest) process, and DRC checks that on every build:
 - 0.2 mm gaps and tracks at least 0.25 mm;

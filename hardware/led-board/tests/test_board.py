@@ -122,7 +122,7 @@ def test_soft_start():
 
 
 def test_every_bought_part_has_a_mouser_number():
-    """Everything is bought from Mouser except the user's IR LEDs and the wire pads (copper only)."""
+    """Everything is bought from Mouser except the IR LEDs (bought separately) and the wire pads (copper only)."""
     for p in B.PARTS:
         supplied = p.ref in ("D1", "D2", "D3", "D4") or p.ref.startswith("J")
         assert (p.mouser is None) == supplied, p

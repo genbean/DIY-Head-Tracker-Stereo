@@ -12,6 +12,7 @@ use eframe::egui::{self, Color32, RichText};
 use stereo_headtracker::gamelist;
 use stereo_headtracker::pipeline::{self, Cmd, Handle, Mode, Phase};
 use stereo_headtracker::settings::{self, log, Settings, APP_NAME};
+use stereo_headtracker::update;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -46,6 +47,20 @@ pub struct App {
     game_list_status: String,
     /// Size and date of the list in use (cached; None = read again).
     game_list_info: Option<gamelist::Summary>,
+    /// Program update check in progress, and whether the user asked for it.
+    update_rx: Option<(std::sync::mpsc::Receiver<update::Outcome>, bool)>,
+    /// A newer release found by the last check.
+    update_found: Option<update::Release>,
+    /// Show the banner offering `update_found`.
+    update_banner: bool,
+    /// The "Update to ..." confirmation dialog is open.
+    update_confirm: bool,
+    /// `git pull` running for a git checkout.
+    git_pull_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    /// Result of the last update check or action, for Settings.
+    update_status: String,
+    /// How this copy was installed (decides how to update).
+    install: update::Install,
 }
 
 /// Screenshot mode for docs and testing (env STEREO_HT_SHOTS=dir): shows each tab for a
@@ -83,6 +98,9 @@ impl App {
         let handle = pipeline::spawn(settings.clone(), Box::new(move || ctx.request_repaint()));
         cc.egui_ctx.set_theme(egui::Theme::Dark);
         ui_kit::apply_style(&cc.egui_ctx);
+        let shots = ShotPlan::from_env();
+        // no update banner in documentation screenshots
+        let update_check = settings.update_check && shots.is_none();
         App {
             handle,
             applied: settings.clone(),
@@ -93,7 +111,7 @@ impl App {
             show_all_landmarks: false,
             learning_key: false,
             devices: Vec::new(),
-            shots: ShotPlan::from_env(),
+            shots,
             curve_axis: 3,
             curve_neg: false,
             curve_drag: None,
@@ -101,7 +119,181 @@ impl App {
             game_list_offer: None,
             game_list_status: String::new(),
             game_list_info: None,
+            update_rx: update_check.then(|| (update::spawn_check(), false)),
+            update_found: None,
+            update_banner: false,
+            update_confirm: false,
+            git_pull_rx: None,
+            update_status: String::new(),
+            install: update::Install::current(),
         }
+    }
+
+    /// Start a program update check now (Settings > Check for updates).
+    pub fn check_for_update(&mut self) {
+        if self.update_rx.is_none() {
+            self.update_status = "Checking...".into();
+            self.update_rx = Some((update::spawn_check(), true));
+        }
+    }
+
+    /// Open the confirmation dialog for the update found.
+    pub fn offer_update(&mut self) {
+        if self.update_found.is_some() {
+            self.update_confirm = true;
+        }
+    }
+
+    pub fn update_checking(&self) -> bool {
+        self.update_rx.is_some() || self.git_pull_rx.is_some()
+    }
+
+    fn poll_update(&mut self) {
+        if let Some((rx, manual)) = &self.update_rx {
+            let manual = *manual;
+            if let Ok(outcome) = rx.try_recv() {
+                self.update_rx = None;
+                self.update_status = match outcome {
+                    update::Outcome::Available(r) => {
+                        let s = format!("Version {} is available (this is {}).", r.tag, update::CURRENT);
+                        // the automatic check stays quiet about a version the user skipped
+                        self.update_banner = manual || r.tag != self.settings.update_skip;
+                        self.update_found = Some(r);
+                        s
+                    }
+                    update::Outcome::UpToDate { latest } => {
+                        self.update_found = None;
+                        format!("Up to date (latest release {latest}).")
+                    }
+                    update::Outcome::NoReleases if manual => "No releases have been published yet.".into(),
+                    update::Outcome::Failed(e) if manual => format!("Couldn't check: {e}"),
+                    // automatic check: no fuss when offline or rate-limited
+                    _ => String::new(),
+                };
+            }
+        }
+        if let Some(rx) = &self.git_pull_rx {
+            if let Ok(r) = rx.try_recv() {
+                self.git_pull_rx = None;
+                self.update_status = match r {
+                    Ok(out) => format!(
+                        "git pull: {}. Close this program, rebuild with \"cargo build --release\" in the software folder, and start it again.",
+                        out.lines().last().unwrap_or("done")
+                    ),
+                    Err(e) => format!("git pull failed: {e}"),
+                };
+            }
+        }
+    }
+
+    /// Banner offering a newer release of the program.
+    fn update_banner(&mut self, ui: &mut egui::Ui) {
+        if !self.update_banner {
+            return;
+        }
+        let Some(r) = &self.update_found else { return };
+        let text = format!("{APP_NAME} {} is available (you have {}).", r.tag, update::CURRENT);
+        let tip = if r.notes.trim().is_empty() { r.name.clone() } else { format!("{}\n\n{}", r.name, r.notes.trim()) };
+        let page = r.page.clone();
+        let tag = r.tag.clone();
+        let mut choice = None;
+        ui.add_space(4.0);
+        egui::Frame::new()
+            .fill(Color32::from_rgb(30, 70, 50))
+            .stroke(egui::Stroke::new(1.0, Color32::from_rgb(80, 170, 110)))
+            .corner_radius(6)
+            .inner_margin(egui::Margin::symmetric(12, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(text).color(Color32::WHITE)).on_hover_text(tip);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Skip this version").on_hover_text("Don't tell me about this version again").clicked() {
+                            choice = Some(3);
+                        }
+                        if ui.button("Not now").clicked() {
+                            choice = Some(2);
+                        }
+                        if ui.button("What's new").on_hover_text("Open the release page in your browser").clicked() {
+                            choice = Some(1);
+                        }
+                        if ui.button(RichText::new("Update...").strong()).clicked() {
+                            choice = Some(0);
+                        }
+                    });
+                });
+            });
+        ui.add_space(2.0);
+        match choice {
+            Some(0) => self.offer_update(),
+            Some(1) => {
+                if let Err(e) = update::open_url(&page) {
+                    self.update_status = format!("{e:#}");
+                }
+            }
+            Some(2) => self.update_banner = false,
+            Some(3) => {
+                self.update_banner = false;
+                self.settings.update_skip = tag;
+            }
+            _ => {}
+        }
+    }
+
+    /// "Update to ..." dialog: says what will happen and does it only when confirmed.
+    fn update_dialog(&mut self, ctx: &egui::Context) {
+        if !self.update_confirm {
+            return;
+        }
+        let Some(r) = self.update_found.clone() else {
+            self.update_confirm = false;
+            return;
+        };
+        let action = update::plan(&r, &self.install);
+        let explain = update::explain(&action, &self.install);
+        let go_label = match &action {
+            update::Action::GitPull(_) => "Run git pull",
+            update::Action::Download(_) => "Download",
+            update::Action::OpenPage(_) => "Open release page",
+        };
+        let mut go = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::unique("update_confirm")).show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            ui.heading(format!("Update to {}", r.tag));
+            ui.add_space(6.0);
+            ui.add(egui::Label::new(explain).wrap());
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new(go_label).strong()).clicked() {
+                    go = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if cancel || modal.should_close() {
+            self.update_confirm = false;
+        }
+        if !go {
+            return;
+        }
+        self.update_confirm = false;
+        self.update_banner = false;
+        self.update_status = match action {
+            update::Action::GitPull(root) => {
+                self.git_pull_rx = Some(update::spawn_git_pull(root));
+                "Running git pull...".into()
+            }
+            update::Action::Download(a) => match update::open_url(&a.url) {
+                Ok(()) => format!("Downloading {} in your browser. Close this program before installing it.", a.name),
+                Err(e) => format!("{e:#}"),
+            },
+            update::Action::OpenPage(p) => match update::open_url(&p) {
+                Ok(()) => "Release page opened in your browser.".into(),
+                Err(e) => format!("{e:#}"),
+            },
+        };
     }
 
     /// Start a game list check now (Settings > Check now).
@@ -319,10 +511,13 @@ impl eframe::App for App {
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
             self.top_bar(ui);
+            self.update_banner(ui);
             self.game_list_banner(ui);
             ui.add_space(2.0);
         });
         self.poll_game_list();
+        self.poll_update();
+        self.update_dialog(&ui.ctx().clone());
         egui::CentralPanel::default().show(ui, |ui| match self.tab {
             Tab::Tracking => tracking_ui::show(self, ui),
             Tab::Calibration => calibration_ui::show(self, ui),

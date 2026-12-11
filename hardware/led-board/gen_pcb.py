@@ -229,14 +229,26 @@ def add_hole_keepouts(brd):
 
 def trim_silk(brd):
     """Drop part-outline silkscreen that would print on another part's exposed copper (the LED and wire
-    pads show on both sides) or run off the board; the reference designators are on the assembly drawing."""
+    pads show on both sides), over the board's own text (add_silkscreen first) or off the board; the
+    reference designators are on the assembly drawing."""
     edge = brd.GetBoardEdgesBoundingBox()
     edge.Inflate(-MM(SILK_TO_PAD + 0.05))
     fps = list(brd.GetFootprints())
+    texts = [d for d in brd.GetDrawings() if isinstance(d, pcbnew.PCB_TEXT)]
+
+    def glyphs(t):
+        """A label's printed area plus the silk clearance: KiCad's text box is taller than the letters."""
+        bb = t.GetBoundingBox()
+        half = t.GetTextHeight() // 2 + MM(SILK_STROKE / 2 + SILK_TO_PAD)
+        y = t.GetTextPos().y
+        return pcbnew.BOX2I(pcbnew.VECTOR2I(bb.GetLeft() - MM(SILK_TO_PAD), y - half),
+                            pcbnew.VECTOR2L(bb.GetWidth() + MM(2 * SILK_TO_PAD), 2 * half))
+
     for fp in fps:
         silk = pcbnew.B_SilkS if fp.IsFlipped() else pcbnew.F_SilkS
         cu = pcbnew.B_Cu if fp.IsFlipped() else pcbnew.F_Cu
         others = [p for o in fps if o.GetReference() != fp.GetReference() for p in o.Pads() if p.IsOnLayer(cu)]
+        labels = [glyphs(t) for t in texts if t.GetLayer() == silk]
         for item in list(fp.GraphicalItems()):
             if item.GetLayer() != silk:
                 continue
@@ -245,7 +257,8 @@ def trim_silk(brd):
             bb = item.GetBoundingBox()
             bb.Inflate(MM(0.2))
             off_board = not edge.Contains(item.GetBoundingBox())
-            if off_board or any(bb.Intersects(p.GetBoundingBox()) for p in others):
+            if (off_board or any(bb.Intersects(p.GetBoundingBox()) for p in others)
+                    or any(item.GetBoundingBox().Intersects(g) for g in labels)):
                 fp.Remove(item)
 
 
@@ -339,12 +352,12 @@ def main():
     place_parts(brd, nets)
     add_peg_holes(brd)
     add_outline(brd)
+    add_silkscreen(brd)
     trim_silk(brd)
     add_tracks(brd, nets)
     add_hole_keepouts(brd)
     add_gnd_pours(brd, nets)
     write_rules()
-    add_silkscreen(brd)
     pcbnew.SaveBoard(str(PCB), brd)
     set_project_severities()
     print(f"wrote {PCB.relative_to(HERE.parents[1])}")

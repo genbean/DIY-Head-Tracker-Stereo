@@ -28,6 +28,8 @@ SYMBOL = {
     "Q5": ("Transistor_FET", "Q_PMOS_GSD"),
     "U1": ("74xGxx", "74AUC1G74"),     # same 8-pin pinout as the 74LVC1G74 (DP/DC packages)
     "U2": ("74xGxx", "74LVC1G17"),
+    # the SOT-23-6 USBLC6-2SC6 symbol only extends this one, with the same pins
+    "U3": ("Power_Protection", "USBLC6-2P6"),
     "SW1": ("Switch", "SW_Push"),
     "J": ("Connector_Generic", "Conn_01x04"),
     "FLG": ("power", "PWR_FLAG"),
@@ -36,7 +38,7 @@ SYMBOL = {
 # Symbol positions in grid units (2.54 mm), four blocks left to right on A3
 POS = {
     # USB in and pass-through
-    "J2": (15, 20), "J3": (15, 32), "C1": (25, 20),
+    "J2": (15, 20), "J3": (15, 32), "C1": (25, 20), "U3": (22, 44),
     # power button, latch and switch
     "SW1": (42, 20), "R12": (50, 20), "C4": (56, 20), "C5": (62, 20),
     "U2": (45, 35), "U1": (62, 35), "C3": (75, 35),
@@ -48,7 +50,7 @@ POS = {
     "D5": (153, 25), "R14": (153, 35),
 }
 FLAGS = {"#FLG01": ("VBUS", (25, 30)), "#FLG02": ("GND", (31, 30))}
-TITLES = [("USB in and pass-through", 9, 12), ("Power button, latch and switch", 38, 12),
+TITLES = [("USB in, pass-through and ESD protection", 9, 12), ("Power button, latch and switch", 38, 12),
           ("IR LED strings (60 mA: R3, R4 = 10 R; 40 mA: 15 R; 88 mA: 6.8 R)", 85, 12),
           ("Power indicator", 148, 12)]
 

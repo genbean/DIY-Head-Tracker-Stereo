@@ -36,13 +36,16 @@ def spares(p: B.Part) -> int:
 
 PACKAGE = {B.R0805: "0805", B.C0805: "0805", B.SOT23: "SOT-23", B.SOT89: "SOT-89", B.LED3: "3 mm through-hole",
            "Package_SO:TSSOP-8_3x3mm_P0.65mm": "TSSOP-8", "Package_TO_SOT_SMD:SOT-23-5": "SOT-23-5",
+           B.SOT23_6: "SOT-23-6",
            "Button_Switch_SMD:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010": "side-push SMD"}
-KIND = {"R": "resistor", "C": "capacitor", "D": "LED", "Q": "transistor", "U": "logic", "S": "switch"}
+KIND = {"R": "resistor", "C": "capacitor", "D": "LED", "Q": "transistor", "U": "logic", "S": "switch",
+        "U3": "USB ESD protection"}
 
 
 def describe(p: B.Part) -> str:
     value = f"{p.value} ohm" if p.ref[0] == "R" else p.value
-    kind = "" if KIND[p.ref[0]].lower() in value.lower() else " " + KIND[p.ref[0]]
+    k = KIND.get(p.ref, KIND[p.ref[0]])
+    kind = "" if k.lower() in value.lower() else " " + k
     return f"{value}{kind}, {PACKAGE[p.footprint]}"
 
 

@@ -213,6 +213,19 @@ def test_rules_within_jlcpcb_standard_process():
     assert vias and all(float(s) >= 0.6 and float(d) >= 0.3 for s, d in vias)
 
 
+def test_references_on_silkscreen():
+    """Every part bar the wire pads (named "USB IN" / "TO CAMERA") has its reference printed on its own
+    side; DRC (test_drc_clean) checks them against pads, holes and other text."""
+    parts = {p.ref: p for p in B.PARTS}
+    assert set(B.REF_TEXT) == set(parts) - {"J2", "J3"}
+    fields = re.findall(r'\(property "Reference" "(\w+)"\s+\(at [^)]*\)\s+\(layer "([FB])\.SilkS"\)\s+(\(hide yes\))?',
+                        PCB.read_text())
+    shown = {ref: layer for ref, layer, hidden in fields if not hidden}
+    assert set(shown) == set(B.REF_TEXT)
+    for ref, layer in shown.items():
+        assert layer == ("B" if parts[ref].side == "back" else "F"), ref
+
+
 @pytest.mark.skipif(not pathlib.Path(KICAD_CLI).exists(), reason="needs KiCad 9")
 def test_drc_clean(tmp_path):
     out = tmp_path / "drc.json"

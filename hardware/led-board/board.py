@@ -291,15 +291,17 @@ PLACE: dict[str, tuple[float, float, float]] = {
     "SW1": (SW_ACT_X, -BOARD_H / 2 + 1.75, 180),
     # power switch, right of the button: drain straight down onto D2's anode (CAM_5V)
     "Q5": (8.27, -3.6, 270), "C2": (8.27, -6.7, 180), "R10": (5.3, -4.0, 90),
-    # latch: the two gates left of the button, their parts in two rows to the left
+    # latch: the two gates left of the button, their parts in two rows to the left (R13 a little high, so
+    # its reference fits between it and D4's pads)
     "U1": (-7.3, -2.3, 0), "U2": (-5.3, -6.0, 0),
     "C5": (-9.35, -6.55, 0), "R12": (-13.3, -6.55, 180), "C4": (-17.3, -6.55, 0),
-    "C3": (-12.25, -3.0, 0), "R13": (-16.15, -3.0, 0), "C6": (-20.1, -3.0, 0),
+    "C3": (-12.25, -3.0, 0), "R13": (-16.15, -3.15, 0), "C6": (-20.1, -3.0, 0),
     "C1": (-6.6, 2.2, 0), "R14": (-0.3, 2.9, 270),
     # ESD protector between the USB pair's arches, right of R14: D- through its top row, D+ its bottom
     "U3": (4.6, 2.45, 0),
-    # string 1 (top right): pass transistor's tab over D1's cathode
-    "Q1": (18.85, -4.3, 270), "Q2": (14.25, -6.25, 180), "R1": (11.25, -5.5, 90), "R3": (14.25, -3.0, 0),
+    # string 1 (top right): pass transistor's tab over D1's cathode; R3 a little low, so Q2's reference
+    # fits above it
+    "Q1": (18.85, -4.3, 270), "Q2": (14.25, -6.25, 180), "R1": (11.25, -5.5, 90), "R3": (14.25, -2.7, 0),
     # string 2 (bottom left)
     "Q3": (-19.9, 4.25, 90), "Q4": (-13.95, 6.2, 0), "R2": (-15.41, 3.1, 180), "R4": (-11.6, 3.1, 180),
 }
@@ -361,7 +363,7 @@ TRACKS: list[tuple[str, str, float, list[tuple[float, float]]]] = [
     ("CLK", "B.Cu", _W_SIG, [P("U2", "4"), (-5.6, -4.2), P("U1", "1")]),
     ("CLR_N", "B.Cu", _W_SIG, [P("U1", "6"), (-10.3, -1.975), (-10.6, -1.65), (-19.06, -1.65),
                                (-19.06, -2.5)]),
-    ("CLR_N", "B.Cu", _W_SIG, [(-15.15, -1.65), (-15.15, -2.5)]),
+    ("CLR_N", "B.Cu", _W_SIG, [(-15.15, -1.65), P("R13", "1")]),
     ("LATCH_QN", "B.Cu", _W_SIG, [P("U1", "2"), (-4.4, -2.625), (-4.4, -1.975), P("U1", "3")]),
     ("LATCH_QN", "B.Cu", _W_SIG, [(-4.4, -2.3), (4.6, -2.3), P("R10", "1")]),
     ("GND", "B.Cu", _W_SIG, [P("U1", "4"), (-4.4, -0.9)]),
@@ -404,6 +406,26 @@ SILK: list[tuple[str, float, float, bool, float, float]] = [
     ("K", P("D4", "1")[0], 1.6, True, 1.0, 0),
     ("K", P("D5", "1")[0], -1.6, True, 1.0, 0),
 ]
+
+# Reference designators on the silkscreen, 1.0 mm text on the part's own side: ref: (x, y, rotation), the
+# text's centre in board mm. Each sits in a free spot nearest its own part (found by a search over the
+# board, then fixed here so a layout change can't move them unseen); the LEDs' read "Dn K" across the
+# front. J2 and J3 go without: their "USB IN" / "TO CAMERA" and pin names say more. gen_pcb.py drops
+# any part outline under a reference, and DRC checks them against pads, holes and other text.
+REF_TEXT: dict[str, tuple[float, float, float]] = {
+    # front: the LEDs
+    "D1": (16.3, -3.55, 0), "D2": (3.75, -3.55, 0), "D3": (-10.7, -3.55, 0), "D4": (-20.7, -3.55, 0),
+    "D5": (-2.2, 2.6, 0),
+    # back, string 1 and the power switch
+    "Q1": (21.05, -2.4, 0), "Q2": (13.35, -4.15, 0), "R1": (11.45, -2.6, 90), "R3": (13.95, -0.7, 90),
+    "Q5": (9.97, -1.7, 90), "C2": (5.27, -7.1, 0), "R10": (3.8, -4.7, 90), "SW1": (2.3, -3.09, 90),
+    # back, the latch
+    "U1": (-3.5, -0.3, 0), "U2": (-3.2, -3.8, 0), "C3": (-11.15, -4.5, 0), "C4": (-20.3, -7.15, 0),
+    "C5": (-8.75, -5.05, 0), "C6": (-21.6, -4.5, 0), "R12": (-14.1, -5.05, 0), "R13": (-16.65, -1.65, 0),
+    # back, USB, indicator and string 2
+    "C1": (-3.6, 3.1, 0), "U3": (3.5, 0.35, 0), "R14": (-2.8, 1.7, 0),
+    "Q3": (-22.1, 1.75, 90), "Q4": (-15.85, 4.8, 0), "R2": (-14.01, 1.1, 90), "R4": (-10.1, 1.1, 90),
+}
 
 VIAS: list[tuple[str, float, float]] = [
     ("VBUS", -3.5, -1.2), ("VBUS", 10.0, -3.4), ("VBUS", -9.6, -4.6), ("VBUS", -12.3, -4.6),

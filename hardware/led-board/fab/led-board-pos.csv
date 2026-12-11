@@ -14,11 +14,11 @@ Ref,Val,Package,PosX,PosY,Rot,Side
 "Q5","DMG2305UX","SOT-23",8.270000,3.600000,-90.000000,bottom
 "R1","1k","R_0805_2012Metric_Pad1.20x1.40mm_HandSolder",11.250000,5.500000,90.000000,bottom
 "R2","1k","R_0805_2012Metric_Pad1.20x1.40mm_HandSolder",-15.410000,-3.100000,0.000000,bottom
-"R3","10","R_0805_2012Metric_Pad1.20x1.40mm_HandSolder",14.250000,3.000000,180.000000,bottom
+"R3","10","R_0805_2012Metric_Pad1.20x1.40mm_HandSolder",14.250000,2.700000,180.000000,bottom
 "R4","10","R_0805_2012Metric_Pad1.20x1.40mm_HandSolder",-11.600000,-3.100000,0.000000,bottom
 "R10","10k","R_0805_2012Metric_Pad1.20x1.40mm_HandSolder",5.300000,4.000000,90.000000,bottom
 "R12","100k","R_0805_2012Metric_Pad1.20x1.40mm_HandSolder",-13.300000,6.550000,0.000000,bottom
-"R13","100k","R_0805_2012Metric_Pad1.20x1.40mm_HandSolder",-16.149999,3.000000,180.000000,bottom
+"R13","100k","R_0805_2012Metric_Pad1.20x1.40mm_HandSolder",-16.149999,3.150000,180.000000,bottom
 "R14","1.5k","R_0805_2012Metric_Pad1.20x1.40mm_HandSolder",-0.300000,-2.900000,-90.000000,bottom
 "SW1","SKRTLAE010","SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010",0.000000,6.250000,0.000000,bottom
 "U1","74LVC1G74","TSSOP-8_3x3mm_P0.65mm",-7.300000,2.300000,180.000000,bottom

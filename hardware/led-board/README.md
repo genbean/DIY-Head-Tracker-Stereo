@@ -49,7 +49,7 @@ The BOM includes two of each swap value.
 
 ## Soldering
 
-All the small parts are on the back, the side that faces the camera. They use hand-solderable footprints (0805, SOT-23, SOT-23-5, SOT-23-6, SOT-89). U1 is a TSSOP with 0.65 mm pitch, the hardest part; use flux and solder wick. `fab/assembly-back.pdf` shows where each part goes.
+All the small parts are on the back, the side that faces the camera. They use hand-solderable footprints (0805, SOT-23, SOT-23-5, SOT-23-6, SOT-89). U1 is a TSSOP with 0.65 mm pitch, the hardest part; use flux and solder wick. Every part's reference (R1, Q3, U2…) is printed beside it on the silkscreen, the LEDs' on the front; `fab/assembly-back.pdf` and `fab/assembly-front.pdf` show the same at a larger scale.
 
 1. **U1 and U2 first,** while the board is bare. Check U1's pin 1 dot.
 2. **Then U3, the transistors and Q5,** then the resistors and capacitors. U3's pin 1 is marked by a dot or bevel on the chip; match it to the assembly drawing.

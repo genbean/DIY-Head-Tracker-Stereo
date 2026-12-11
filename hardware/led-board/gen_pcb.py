@@ -88,7 +88,7 @@ def place_parts(brd, nets):
         fp.SetOrientationDegrees(p.rot)
         if p.side == "back":
             fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
-        fp.Reference().SetVisible(False)        # assembly drawing carries the references
+        place_reference(fp, B.REF_TEXT.get(p.ref))
         if p.dnp:
             fp.SetDNP(True)
         # pads: check positions against board.pad_at, then assign nets
@@ -114,6 +114,21 @@ def place_parts(brd, nets):
             if (p.ref, num) in B.PAD_TRIM:
                 for q in pads:
                     trim_pad(fp, q, *B.PAD_TRIM[(p.ref, num)])
+
+
+def place_reference(fp, at):
+    """Print the reference designator where board.REF_TEXT puts it (on the part's own side, mirrored on
+    the back so it reads from there), or hide it if REF_TEXT has no place for it."""
+    ref = fp.Reference()
+    if at is None:
+        ref.SetVisible(False)
+        return
+    x, y, rot = at
+    ref.SetVisible(True)
+    ref.SetTextSize(pt(SILK_TEXT, SILK_TEXT))
+    ref.SetTextThickness(MM(SILK_STROKE))
+    ref.SetPosition(pt(x, y))
+    ref.SetTextAngleDegrees(rot)
 
 
 def trim_pad(fp, pad, outer, top, bottom):
@@ -229,19 +244,24 @@ def add_hole_keepouts(brd):
 
 def trim_silk(brd):
     """Drop part-outline silkscreen that would print on another part's exposed copper (the LED and wire
-    pads show on both sides), over the board's own text (add_silkscreen first) or off the board; the
-    reference designators are on the assembly drawing."""
+    pads show on both sides), over the board's own text (add_silkscreen first) or a reference designator,
+    or off the board."""
     edge = brd.GetBoardEdgesBoundingBox()
     edge.Inflate(-MM(SILK_TO_PAD + 0.05))
     fps = list(brd.GetFootprints())
     texts = [d for d in brd.GetDrawings() if isinstance(d, pcbnew.PCB_TEXT)]
+    texts += [f.Reference() for f in fps if f.Reference().IsVisible()]
 
     def glyphs(t):
-        """A label's printed area plus the silk clearance: KiCad's text box is taller than the letters."""
+        """A label's printed area plus the silk clearance: KiCad's text box is taller than the letters
+        (wider, for text turned 90 degrees)."""
         bb = t.GetBoundingBox()
         half = t.GetTextHeight() // 2 + MM(SILK_STROKE / 2 + SILK_TO_PAD)
-        y = t.GetTextPos().y
-        return pcbnew.BOX2I(pcbnew.VECTOR2I(bb.GetLeft() - MM(SILK_TO_PAD), y - half),
+        c = t.GetTextPos()
+        if round(t.GetTextAngle().AsDegrees()) % 180:
+            return pcbnew.BOX2I(pcbnew.VECTOR2I(c.x - half, bb.GetTop() - MM(SILK_TO_PAD)),
+                                pcbnew.VECTOR2L(2 * half, bb.GetHeight() + MM(2 * SILK_TO_PAD)))
+        return pcbnew.BOX2I(pcbnew.VECTOR2I(bb.GetLeft() - MM(SILK_TO_PAD), c.y - half),
                             pcbnew.VECTOR2L(bb.GetWidth() + MM(2 * SILK_TO_PAD), 2 * half))
 
     for fp in fps:

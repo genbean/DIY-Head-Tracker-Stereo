@@ -373,7 +373,42 @@ def dump(brd, path):
     pathlib.Path(path).write_text(json.dumps(out))
 
 
+def hand_edits():
+    """Vias and track segments in the board file that board.py doesn't make: added by hand in KiCad, and
+    lost if the file were rebuilt. Each wants a line in board.VIAS or board.TRACKS."""
+    if not PCB.exists():
+        return []
+
+    def key(*v):
+        return tuple(round(c, 3) if isinstance(c, float) else c for c in v)
+
+    vias = {key(net, x, y) for net, x, y in B.VIAS}
+    segs = {key(net, layer, w, *min(a, b), *max(a, b))
+            for net, layer, w, pts in B.TRACKS for a, b in zip(pts, pts[1:])}
+    old = pcbnew.LoadBoard(str(PCB))
+    extra = []
+    for t in old.GetTracks():
+        net = t.GetNetname().lstrip("/")
+        mm = lambda p: (pcbnew.ToMM(p.x), pcbnew.ToMM(p.y))  # noqa: E731
+        if isinstance(t, pcbnew.PCB_VIA):
+            x, y = mm(t.GetPosition())
+            if key(net, x, y) not in vias:
+                extra.append(f'via:   ("{net}", {x:g}, {y:g})')
+        else:
+            a, b = mm(t.GetStart()), mm(t.GetEnd())
+            layer, w = old.GetLayerName(t.GetLayer()), pcbnew.ToMM(t.GetWidth())
+            if isinstance(t, pcbnew.PCB_ARC) or key(net, layer, w, *min(a, b), *max(a, b)) not in segs:
+                extra.append(f'track: ("{net}", "{layer}", {w:g}, [({a[0]:g}, {a[1]:g}), ({b[0]:g}, {b[1]:g})])')
+    return extra
+
+
 def main():
+    args = [a for a in sys.argv[1:] if a != "--force"]
+    extra = hand_edits()
+    if extra and "--force" not in sys.argv:
+        raise SystemExit(f"{PCB.name} has copper that board.py doesn't make (added in KiCad?), which a rebuild "
+                         "would delete:\n  " + "\n  ".join(extra) +
+                         "\nAdd it to board.VIAS / board.TRACKS, or rerun with --force to drop it.")
     brd = pcbnew.NewBoard(str(PCB))
     setup_rules(brd)
     nets = add_nets(brd)
@@ -390,8 +425,8 @@ def main():
     set_project_severities()
     fill_zones()
     print(f"wrote {PCB.relative_to(HERE.parents[1])}")
-    if len(sys.argv) > 1:
-        dump(brd, sys.argv[1])
+    if args:
+        dump(brd, args[0])
 
 
 if __name__ == "__main__":

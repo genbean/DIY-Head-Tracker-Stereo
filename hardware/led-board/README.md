@@ -74,4 +74,6 @@ Edit `board.py`, which holds the circuit, parts, placement and routing, then run
 sh hardware/led-board/build.sh
 ```
 
+The board file is rebuilt from `board.py` each time. Vias or tracks added by hand in KiCad belong in `board.py` too (`VIAS`, `TRACKS`): if the board file has any that `board.py` doesn't make, the build stops and lists them instead of overwriting them.
+
 It regenerates the schematic and board and runs ERC and DRC with the schematic-parity check. It stops on any finding. Then it writes the Gerbers, the drill files, the BOM, the placement file, the drawings and the renders. `python -m pytest hardware/led-board/tests` checks the circuit maths, the topology, the Mouser part numbers, the board's fit in the case, and the design rules.

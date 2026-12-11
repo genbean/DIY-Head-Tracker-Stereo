@@ -79,7 +79,17 @@ The gap under the camera board is 1.5 mm (`wire_gap`), so the wires and the flat
 
 ## Parts and printing
 
-The STLs are in `stl/`. All parts print in PLA or PETG. The round cross holes in the frame (kickstand bore), yoke (cheek holes) and case (knob bore, pin socket) need supports; nothing else does.
+The STLs are in `stl/`. All parts print in PLA or PETG.
+
+[`mount.3mf`](mount.3mf) has every part on one plate, ready to slice. It includes all 4 dowels and both nuts. Each part:
+- is in its print orientation from the table below, flat on the bed;
+- is a separate object, named after its part, so supports can be set per part;
+- has a gap around it: 6 mm between parts, 8 mm next to a supported part (frame, yoke, case) and 10 mm between two of those, for their supports and brims.
+
+The parts take up 180 × 180 mm, centred on a 220 mm bed. `python make_3mf.py --bed 256` repacks them for another bed size.
+
+![The parts on one plate](img/plate.png)
+ The round cross holes in the frame (kickstand bore), yoke (cheek holes) and case (knob bore, pin socket) need supports; nothing else does.
 
 | Part | Orientation | Notes |
 |---|---|---|

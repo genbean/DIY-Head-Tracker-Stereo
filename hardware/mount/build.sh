@@ -9,6 +9,8 @@ mkdir -p stl img
 for p in frame yoke case cover pin dowel kickstand knob_tilt knob_kick nut plunger; do
   "$O" -D "part=\"$p\"" -o stl/$p.stl camera.scad 2>&1 | grep -E "WARNING|ERROR|Volumes" || true
 done
+# every printed part on one plate, in its print orientation, spaced for supports
+python make_3mf.py --png img/plate.png
 OPT="--imgsize=1400,1000 --colorscheme=Tomorrow --viewall --autocenter"
 # 3/4 views of the assembly on a 25 mm monitor, and the exploded parts
 "$O" $OPT --camera=0,0,0,62,0,140,0 -o img/view_front.png camera.scad

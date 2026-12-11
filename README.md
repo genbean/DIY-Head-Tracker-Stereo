@@ -98,7 +98,7 @@ The full parts list, print orientations, gluing and the 14 assembly steps are in
 
 ## Electrical construction
 
-The camera's own USB-C socket is left empty. Instead, one USB cable is soldered to the LED / power board, which switches power on to the camera and the IR LEDs and passes the data lines straight through.
+The camera's own USB-C socket is left empty. Instead, one USB cable is soldered to the LED / power board, which switches power on to the camera and the IR LEDs and passes the data lines through, with protection against static discharge.
 
 ```mermaid
 flowchart LR
@@ -110,7 +110,9 @@ flowchart LR
         Q5 -- CAM_5V --> IR["2 IR LED strings<br/>constant-current sinks"]
         Q5 -- CAM_5V --> GREEN["Green power light"]
         Q5 -- CAM_5V --> J3["TO CAMERA pads"]
-        J2 -- "D-, D+ straight through" --> J3
+        J2 -- "D-, D+" --> ESD["U3 USBLC6-2SC6<br/>ESD protection"]
+        ESD -- "D-, D+" --> J3
+        Q5 -- CAM_5V --> ESD
     end
     J3 -- "4-wire flat cable" --> CAM["Stereo camera board"]
 ```
@@ -140,6 +142,11 @@ So the current depends only on R3 and R4, not on the LEDs or the USB voltage:
 The strings run from CAM_5V, so the IR is only on while the camera is.
 
 **Power light.** The green LED (with R14, 1.5 kΩ, about 2 mA) runs from CAM_5V too. It is lit exactly when the camera has power. Nothing can turn the camera on while the light is off.
+
+**ESD protection.** The camera's own USB-C socket, and whatever protection sits beside it, is bypassed, so U3 (ST USBLC6-2SC6) guards the data lines instead.
+- D+ and D− each run through the chip, pin to pin, and it clamps a static spark on either line to ground.
+- Its VBUS pin is on CAM_5V, so the always-on 5 V still feeds only the latch.
+- At 3.5 pF a line it is made for USB 2.0 high speed.
 
 **Power budget**, from one USB 2.0 port (500 mA):
 

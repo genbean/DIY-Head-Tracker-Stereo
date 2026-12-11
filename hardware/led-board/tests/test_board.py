@@ -99,7 +99,22 @@ def test_usb_passthrough():
     for pad, name in (("2", "USB_DM"), ("3", "USB_DP"), ("4", "GND")):
         assert n[("J2", pad)] == n[("J3", pad)] == name
     assert n[("J2", "1")] == "VBUS" and n[("J3", "1")] == "CAM_5V"
-    assert len(B.NETS["USB_DM"]) == len(B.NETS["USB_DP"]) == 2     # nothing else on the data pair
+    # nothing on the data pair but the wire pads and the ESD protector
+    assert {ref for ref, _ in B.NETS["USB_DM"] + B.NETS["USB_DP"]} == {"J2", "J3", "U3"}
+
+
+def test_esd_protection():
+    """U3 (USBLC6-2SC6) clamps both data lines to GND; each line runs through one of its I/O pin pairs. Its
+    VBUS pin sits on the camera's switched rail, so the always-on rail still feeds only the latch."""
+    n = NET()
+    assert n[("U3", "1")] == n[("U3", "6")] == "USB_DM"
+    assert n[("U3", "3")] == n[("U3", "4")] == "USB_DP"
+    assert n[("U3", "2")] == "GND" and n[("U3", "5")] == "CAM_5V"
+    # flow-through: each line's track runs pad to pad across the chip, so both pads sit on the line itself
+    for net, a, b in (("USB_DM", "6", "1"), ("USB_DP", "4", "3")):
+        pts = [pt for t in B.TRACKS if t[0] == net for pt in t[3]]
+        i = pts.index(B.pad_at("U3", a))
+        assert pts[i + 1] == B.pad_at("U3", b), net
 
 
 def test_latch_toggles_and_powers_up_off():
@@ -133,7 +148,8 @@ def test_every_bought_part_has_a_mouser_number():
 HAND_SOLDER_FOOTPRINTS = {
     "Resistor_SMD:R_0805_2012Metric_Pad1.20x1.40mm_HandSolder",
     "Capacitor_SMD:C_0805_2012Metric_Pad1.18x1.45mm_HandSolder",
-    "Package_TO_SOT_SMD:SOT-23", "Package_TO_SOT_SMD:SOT-23-5", "Package_TO_SOT_SMD:SOT-89-3",
+    "Package_TO_SOT_SMD:SOT-23", "Package_TO_SOT_SMD:SOT-23-5", "Package_TO_SOT_SMD:SOT-23-6",
+    "Package_TO_SOT_SMD:SOT-89-3",
     "Package_SO:TSSOP-8_3x3mm_P0.65mm",
     "Button_Switch_SMD:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010",
 }
@@ -168,13 +184,15 @@ def test_board_fits():
 
 
 def test_usb_pair_routing():
+    """Short and on one layer. D- climbs over U3's top row and D+ through its bottom row, so D- is the
+    longer by about 8 mm (about 50 ps): small beside USB 2.0's 2 ns bit."""
     pair = [t for t in B.TRACKS if t[0] in ("USB_DP", "USB_DM")]
     assert pair and all(t[1] == "B.Cu" for t in pair)
     assert not [v for v in B.VIAS if v[0] in ("USB_DP", "USB_DM")]
     for net in ("USB_DP", "USB_DM"):
         length = sum(((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5
                      for t in pair if t[0] == net for (x1, y1), (x2, y2) in zip(t[3], t[3][1:]))
-        assert length <= 20.0, (net, length)
+        assert length <= 27.0, (net, length)
 
 
 def test_rules_within_jlcpcb_standard_process():

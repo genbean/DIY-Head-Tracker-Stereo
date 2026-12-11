@@ -17,7 +17,7 @@ The schematic is [led-board.pdf](led-board.pdf). In short:
 
 - **Power switch:** a P-MOSFET (Q5) switches USB 5 V through to the camera, the IR LEDs and the green light. A flip-flop (U1) drives it. The button, debounced and buffered (U2), clocks the flip-flop. A power-on reset holds it off at plug-in.
 - **IR LEDs:** two strings of two LEDs. Each string has a constant-current sink (Q1/Q2 and Q3/Q4), so the current doesn't depend on the LEDs or the USB voltage.
-- **USB data:** D+ and D− pass straight through from "USB IN" to "TO CAMERA".
+- **USB data:** D+ and D− pass from "USB IN" to "TO CAMERA" through an ESD protector (U3, USBLC6-2SC6), which clamps static discharge on them to ground.
 
 ## IR current
 
@@ -49,10 +49,10 @@ The BOM includes two of each swap value.
 
 ## Soldering
 
-All the small parts are on the back, the side that faces the camera. They use hand-solderable footprints (0805, SOT-23, SOT-89). U1 is a TSSOP with 0.65 mm pitch, the hardest part; use flux and solder wick. `fab/assembly-back.pdf` shows where each part goes.
+All the small parts are on the back, the side that faces the camera. They use hand-solderable footprints (0805, SOT-23, SOT-23-5, SOT-23-6, SOT-89). U1 is a TSSOP with 0.65 mm pitch, the hardest part; use flux and solder wick. `fab/assembly-back.pdf` shows where each part goes.
 
 1. **U1 and U2 first,** while the board is bare. Check U1's pin 1 dot.
-2. **Then the transistors and Q5,** then the resistors and capacitors.
+2. **Then U3, the transistors and Q5,** then the resistors and capacitors. U3's pin 1 is marked by a dot or bevel on the chip; match it to the assembly drawing.
 3. **SW1 last of the small parts.** Its actuator faces the board's top edge, and its two locating pegs go into the holes.
 4. **Wires:**
    - Pass the four USB wires through the "USB IN" pads from the back: 5V red, D− white, D+ green, 0V black. Check your cable's colours with a meter.

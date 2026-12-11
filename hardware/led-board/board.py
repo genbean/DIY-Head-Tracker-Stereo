@@ -10,6 +10,8 @@ Circuit (the schematic is led-board.pdf):
     at plug-in. Only the latch lives on VBUS.
   - CAM_5V feeds the camera (J3, with D+/D- passed straight through from J2), the two IR LED strings and
     the green indicator (D5), so the indicator is lit exactly when the camera has power.
+  - A USBLC6-2SC6 (U3) clamps static discharge on D+ and D- (each runs through the chip, pin to pin) to
+    GND, with its VBUS pin on CAM_5V, so the always-on rail still feeds only the latch.
   - Each IR string: CAM_5V -> LED -> LED -> pass NPN, held at I = VBE / Rsense by a sense NPN. The one
     sense resistor sets the current: 10 ohm (as delivered) 60 mA; swap it for 15 ohm (40 mA) or 6.8 ohm
     (88 mA).
@@ -92,6 +94,7 @@ R0805 = "Resistor_SMD:R_0805_2012Metric_Pad1.20x1.40mm_HandSolder"
 C0805 = "Capacitor_SMD:C_0805_2012Metric_Pad1.18x1.45mm_HandSolder"
 SOT23 = "Package_TO_SOT_SMD:SOT-23"
 SOT89 = "Package_TO_SOT_SMD:SOT-89-3"
+SOT23_6 = "Package_TO_SOT_SMD:SOT-23-6"
 LED5 = "LED_THT:LED_D5.0mm"
 LED3 = "LED_THT:LED_D3.0mm"
 HDR4 = "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical"
@@ -116,7 +119,8 @@ def _c100n(ref):
 # Hand assembly. Mouser stock checked 2026-12-10, every part in stock:
 #   74LVC1G74DP,125 456; SN74LVC1G17DBVR 2,041; DMG2305UX-13 2,959; BCX56-16 120k; MMBT3904LT1G 206k;
 #   SKRTLAE010 72; LTL-4231N 33k; Yageo RC0805FR-07 resistors 33k+; GRM21BR61E106KA73L 3.3M;
-#   CL21B104KBCNNNC 19k; C0805C105K3RACTU 504k. RC0805FR-0710RL (the fitted 10 ohm) about 300k per a stock
+#   CL21B104KBCNNNC 19k; C0805C105K3RACTU 504k; USBLC6-2SC6 about 180k per a stock aggregator.
+#   RC0805FR-0710RL (the fitted 10 ohm) about 300k per a stock
 #   aggregator; the optional 15 ohm and 6.8 ohm swaps (fab/mouser_bom.csv) were not checked.
 # The IR LEDs (D1-D4, Vishay TSHG6400) are bought separately, so they are not on the Mouser BOM.
 PARTS: list[Part] = [
@@ -149,6 +153,8 @@ PARTS: list[Part] = [
     _c("C6", 1e-6, "1u", "C0805C105K3RACTU", "80-C0805C105K3R"),
     Part("U1", "74LVC1G74", "Package_SO:TSSOP-8_3x3mm_P0.65mm", "74LVC1G74DP,125", "771-LVC1GDP125", "back"),
     Part("U2", "74LVC1G17", "Package_TO_SOT_SMD:SOT-23-5", "SN74LVC1G17DBVR", "595-SN74LVC1G17DBVR", "back"),
+    # USB ESD protection: 1, 6 I/O1; 3, 4 I/O2; 2 GND; 5 VBUS (each I/O pair joined inside the chip)
+    Part("U3", "USBLC6-2SC6", SOT23_6, "USBLC6-2SC6", "511-USBLC6-2SC6", "back"),
     Part("SW1", "SKRTLAE010", "Button_Switch_SMD:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010",
          "SKRTLAE010", "688-SKRTLA", "back"),
     # wires: USB cable in, flat cable to the camera
@@ -183,6 +189,9 @@ NETS = _nets(
     ("VBUS", "J2", "1"), ("USB_DM", "J2", "2"), ("USB_DP", "J2", "3"), ("GND", "J2", "4"),
     ("CAM_5V", "J3", "1"), ("USB_DM", "J3", "2"), ("USB_DP", "J3", "3"), ("GND", "J3", "4"),
     ("VBUS", "C1", "1"), ("GND", "C1", "2"),
+    # ESD protection: D- through I/O1 (6 -> 1), D+ through I/O2 (4 -> 3)
+    ("USB_DM", "U3", "6"), ("USB_DM", "U3", "1"), ("USB_DP", "U3", "4"), ("USB_DP", "U3", "3"),
+    ("GND", "U3", "2"), ("CAM_5V", "U3", "5"),
     # power switch: P-MOSFET (SOT-23: 1 G, 2 S, 3 D) driven from the latch's /Q (0-5 V on VBUS) through
     # R10, with C2 to VBUS for soft start. /Q high (cleared at plug-in) holds the gate at VBUS: off.
     ("GATE", "Q5", "1"), ("VBUS", "Q5", "2"), ("CAM_5V", "Q5", "3"),
@@ -241,6 +250,9 @@ PAD_TABLE: dict[str, dict[str, list[tuple[float, float]]]] = {
     "Package_TO_SOT_SMD:SOT-23-5": {
         "1": [(-1.1375, -0.95)], "2": [(-1.1375, 0.0)], "3": [(-1.1375, 0.95)],
         "4": [(1.1375, 0.95)], "5": [(1.1375, -0.95)]},
+    SOT23_6: {
+        "1": [(-1.1375, -0.95)], "2": [(-1.1375, 0.0)], "3": [(-1.1375, 0.95)],
+        "4": [(1.1375, 0.95)], "5": [(1.1375, 0.0)], "6": [(1.1375, -0.95)]},
     "Button_Switch_SMD:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010": {
         "": [(-2.12, 0.0), (2.12, 0.0)],                  # locating holes (NPTH)
         "1": [(-1.23, -0.9), (1.23, -0.9)], "2": [(0.0, -0.9)], "MP": [(-1.85, 1.05), (1.85, 1.05)]},
@@ -284,6 +296,8 @@ PLACE: dict[str, tuple[float, float, float]] = {
     "C5": (-9.35, -6.55, 0), "R12": (-13.3, -6.55, 180), "C4": (-17.3, -6.55, 0),
     "C3": (-12.25, -3.0, 0), "R13": (-16.15, -3.0, 0), "C6": (-20.1, -3.0, 0),
     "C1": (-6.6, 2.2, 0), "R14": (-0.3, 2.9, 270),
+    # ESD protector between the USB pair's arches, right of R14: D- through its top row, D+ its bottom
+    "U3": (4.6, 2.45, 0),
     # string 1 (top right): pass transistor's tab over D1's cathode
     "Q1": (18.85, -4.3, 270), "Q2": (14.25, -6.25, 180), "R1": (11.25, -5.5, 90), "R3": (14.25, -3.0, 0),
     # string 2 (bottom left)
@@ -308,9 +322,14 @@ _W_USB = 0.3         # D+/D-: 0.3 mm wide, 0.2 mm apart
 
 # Tracks: (net, layer, width mm, points); vias: (net, x, y).
 TRACKS: list[tuple[str, str, float, list[tuple[float, float]]]] = [
-    # USB pair, straight through on the back, nested arches over the GND pads
-    ("USB_DM", "B.Cu", _W_USB, [P("J2", "2"), (-7.62, 4.95), (7.62, 4.95), P("J3", "2")]),
-    ("USB_DP", "B.Cu", _W_USB, [P("J2", "3"), (-5.08, 5.45), (5.08, 5.45), P("J3", "3")]),
+    # USB pair on the back, nested arches over the GND pads, each running through the ESD protector
+    # (pin to pin under its body); its GND and CAM_5V pins, between the arches, drop to vias
+    ("USB_DM", "B.Cu", _W_USB, [P("J2", "2"), (-7.62, 4.95), (1.6, 4.95), (1.6, 1.5), P("U3", "6"),
+                                P("U3", "1"), (7.8, 1.5), (7.8, 6.0), P("J3", "2")]),
+    ("USB_DP", "B.Cu", _W_USB, [P("J2", "3"), (-5.08, 5.45), (2.3, 5.45), (2.3, 3.4), P("U3", "4"),
+                                P("U3", "3"), (5.7375, 5.45), (5.08, 6.1), P("J3", "3")]),
+    ("CAM_5V", "B.Cu", _W_SIG, [P("U3", "5"), (2.3, 2.45)]),
+    ("GND", "B.Cu", _W_SIG, [P("U3", "2"), (7.0, 2.45), (7.0, 3.25)]),
     # VBUS: J2 -> C1 -> up between D3 and D5 -> via -> front, along under the latch to the power switch
     ("VBUS", "B.Cu", _W_PWR, [P("J2", "1"), (-9.0, 3.6), (-6.4, 3.6), (-5.5625, 2.9), P("C1", "1"),
                               (-4.3, 2.2), (-3.5, 1.4), (-3.5, -1.2)]),
@@ -371,7 +390,8 @@ TRACKS: list[tuple[str, str, float, list[tuple[float, float]]]] = [
     ("GND", "B.Cu", _W_SIG, [P("R4", "2"), (-9.7, 2.75)]),
 ]
 # Silkscreen text: (text, x, y, back, size mm, rotation). Pin names on both sides of the wire pads, a
-# "K" by every LED's cathode on both sides (bar D3's back, which U1 would hide). Two-character pin names
+# "K" by every LED's cathode on both sides (bar D3's back, which U1 would hide; D2's back K sits above
+# its pad, clear of U3). Two-character pin names
 # ("0V" is ground) so 1.0 mm text stays apart on the 2.54 mm pitch.
 _PIN_NAMES = ("5V", "D-", "D+", "0V")
 SILK: list[tuple[str, float, float, bool, float, float]] = [
@@ -380,7 +400,7 @@ SILK: list[tuple[str, float, float, bool, float, float]] = [
       for j in ("J2", "J3") for i, name in enumerate(_PIN_NAMES) for back in (False, True)],
     *[("K", P(d, "1")[0], -3.7, False, 1.0, 0) for d in ("D1", "D2", "D3", "D4")],
     ("K", P("D5", "1")[0], -2.8, False, 1.0, 0),
-    ("K", P("D1", "1")[0], 1.6, True, 1.0, 0), ("K", P("D2", "1")[0], 1.6, True, 1.0, 0),
+    ("K", P("D1", "1")[0], 1.6, True, 1.0, 0), ("K", P("D2", "1")[0], -1.6, True, 1.0, 0),
     ("K", P("D4", "1")[0], 1.6, True, 1.0, 0),
     ("K", P("D5", "1")[0], -1.6, True, 1.0, 0),
 ]
@@ -393,4 +413,5 @@ VIAS: list[tuple[str, float, float]] = [
     ("SENSE2", -12.6, 4.4), ("SENSE2", -22.1, 5.0),
     ("GND", -4.4, -0.9), ("GND", 0.0, -3.4), ("GND", 0.9, 3.9), ("GND", 14.9, -7.35), ("GND", 12.3, -3.0),
     ("GND", -11.95, 7.35), ("GND", -9.7, 2.75),
+    ("CAM_5V", 2.3, 2.45), ("GND", 7.0, 3.25),      # U3's, onto the front's camera rail and GND pour
 ]

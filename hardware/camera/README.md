@@ -45,23 +45,14 @@ The front wall bears on the four lens holders' front faces, and each lens's narr
 
 ## IR LEDs
 
-Four 850 nm LEDs sit in the front wall between the lenses. They light your face for the tracker in a dark room.
+Four 850 nm LEDs (Vishay **TSHG6400**, 5 mm, ±27° beam) sit in the front wall between the lenses. They light your face for the tracker in a dark room.
 
-| Qty | Part | Notes |
-|---|---|---|
-| 4 (buy 6) | Vishay **TSHG6400** | 5 mm, 850 nm, ±27° beam |
-| 2 | 33 Ω ¼ W resistor | One per string |
+They're soldered to the [IR LED and power board](../led-board/README.md). That board sits on two pegs on the front wall's inside, between the lens holders and right behind the LEDs' flanges. It does three things:
+- It drives the LEDs at a set current: 60 mA per string as built.
+- It carries a green power light, which shows through a 3.1 mm hole between the middle LEDs.
+- It switches the camera's power with a button on its top edge. A plunger through the pod's top wall presses that button.
 
-**Wiring:**
-- Make two strings, each 5 V → 33 Ω → LED → LED → GND, and wire the two strings in parallel.
-- Each string, and so each LED, carries about 60 mA, well under the LEDs' 100 mA limit. The two strings together draw about 120 mA from USB.
-- The datasheet gives 1.6 V typical and 1.8 V maximum per LED at 100 mA.
-- Take 5 V and GND from the same pads as the USB cable.
-
-**Fitting:**
-1. Push each LED through its 5.2 mm hole from inside, until its flange stops against the wall.
-2. Add a drop of glue inside to hold it.
-3. Bend the leads down. The wires go under the board's bottom edge (`wire_gap`, 1.5 mm) to its back.
+The camera is off whenever the green light is off.
 
 **Checks before relying on them:**
 - **IR-cut filter:** if your lenses block infrared, the LEDs won't help. Point a TV remote at the camera and press a button. If the image doesn't show it flashing, the lenses are filtering IR.
@@ -69,14 +60,18 @@ Four 850 nm LEDs sit in the front wall between the lenses. They light your face 
 
 ## USB cable (soldered)
 
-The board has four through-holes on its back, right behind the USB-C socket. They're labelled 5V, D−, D+ and GND; check that on your board.
+The USB cable goes to the LED board, which passes it on to the camera through its power switch.
+
+The camera board has four through-holes on its back, right behind the USB-C socket. They're labelled 5V, D−, D+ and GND; check that on your board. Leave the USB-C socket empty.
 
 **Wiring:**
-1. Solder a USB 2.0 cable to them; a cut-down USB-A cable works.
-2. Keep D+ and D− twisted right up to the board.
-3. Leave the USB-C socket empty.
+1. Use a USB 2.0 cable; a cut-down USB-A cable works. Stop its jacket on the pod's floor, behind the camera board.
+2. Run its four wires under the camera board's bottom edge, right of centre (seen from the back), to the LED board's "USB IN" pads. Keep D+ and D− twisted as far as you can.
+3. Run a short 4-wire flat cable from the LED board's "TO CAMERA" pads back under the camera board's bottom edge, left of centre, to the camera's four holes, in the same order.
 
-**Route:** the cable lies along the pod's floor behind the board and snaps into a groove in the cover's bottom edge, 16 mm right of centre. From there it runs back over the frame's pad and drops off its back edge, clear of the centred kickstand and its knob.
+The gap under the camera board is 1.5 mm (`wire_gap`), so the wires and the flat cable must lie flat there.
+
+**Route:** behind the camera board, the cable lies along the pod's floor and snaps into a groove in the cover's bottom edge, 16 mm right of centre. From there it runs back over the frame's pad and drops off its back edge, clear of the centred kickstand and its knob.
 
 **Orientation:** put the socket's edge at the bottom. If the picture comes out upside down, rotate it 180° in the tracker; that also swaps left and right.
 
@@ -95,6 +90,7 @@ The STLs are in `stl/`. All parts print in PLA or PETG. The round cross holes in
 | `kickstand` | Flat | Add felt or rubber in the foot recess |
 | `knob_tilt`, `knob_kick` | Head down | Printed M10 × 1.5 thumbscrews |
 | `nut` | Flat | Print 2. One goes in the pod's left wall, one in the kickstand's right lug. |
+| `plunger` | Flange down | The power button's plunger. It drops into its hole in the case's top wall from inside. |
 
 The case and cover meet on square edges. Only their outside edges are rounded.
 
@@ -107,16 +103,19 @@ The case and cover meet on square edges. Only their outside edges are rounded.
 ## Assembly
 
 1. Glue the four dowels into the yoke's base, then glue the yoke onto the frame with the dowels in its holes, and let the glue cure.
-2. Solder the USB cable and the LED strings to the board.
-3. Push the LEDs into the front wall from inside.
-4. Drop a nut into its pocket inside the case's left wall.
-5. Unscrew both lenses from their holders, then lay the board in from the back. The holders go against the front wall and the LED wires run under the board's bottom edge.
-6. Fit the cover with its 4 screws. Its two pressers push on the board's ends. Snap the cable into the groove.
-7. Screw the lenses back in through the front and focus them.
-8. Set the case between the cheeks, lined up with their holes.
-9. Push the pin through the right cheek's round hole into the case's socket, with a little glue on the pin's tip only.
-10. Screw the tilt knob through the left cheek into the nut.
-11. For the kickstand, put the other nut in the right lug's pocket, the kickstand between the lugs, and the kick knob through from the left.
+2. Solder the small parts, the USB wires and the flat cable to the LED board (see its README).
+3. Drop the plunger into its hole in the case's top wall from inside, shank up.
+4. Push the four IR LEDs and the green LED through their front-wall holes from inside, until their flanges stop against the wall.
+5. Lower the LED board over their leads and onto its two pegs, so it rests on the flanges. Square pads ("K") take the cathodes. Solder the leads from the back, trim them to 1.5 mm or less, and put a dab of glue on each peg.
+6. Solder the flat cable's other end to the camera board's four holes.
+7. Drop a nut into its pocket inside the case's left wall.
+8. Unscrew both lenses from their holders, then lay the camera board in from the back. The holders go against the front wall, and the wires run under the camera board's bottom edge.
+9. Fit the cover with its 4 screws. Its two pressers push on the board's ends. Snap the cable into the groove.
+10. Screw the lenses back in through the front and focus them.
+11. Set the case between the cheeks, lined up with their holes.
+12. Push the pin through the right cheek's round hole into the case's socket, with a little glue on the pin's tip only.
+13. Screw the tilt knob through the left cheek into the nut.
+14. For the kickstand, put the other nut in the right lug's pocket, the kickstand between the lugs, and the kick knob through from the left.
 
 The pivot is a separate pin because the yoke is one rigid piece. A stub moulded on the case could only enter a closed hole if the case slid 6 mm sideways, and the other cheek is in the way.
 

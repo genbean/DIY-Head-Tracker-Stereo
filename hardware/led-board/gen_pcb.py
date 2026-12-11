@@ -1,0 +1,355 @@
+"""Build led-board.kicad_pcb from board.py, from nothing, with KiCad 9's pcbnew API.
+
+Run with KiCad's own Python:
+    "%LOCALAPPDATA%/Programs/KiCad/9.0/bin/python.exe" hardware/led-board/gen_pcb.py [dump.json]
+
+Every pad is checked against board.pad_at(), so the tracks in board.TRACKS (which end on those
+positions) can't drift from the footprints. With a path argument it also writes a JSON dump of pads,
+courtyards, tracks and vias, for a quick preview.
+"""
+import json
+import pathlib
+import sys
+
+import pcbnew
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import board as B  # noqa: E402
+
+PCB = HERE / "led-board.kicad_pcb"
+FP_LIB = pathlib.Path(pcbnew.__file__).resolve().parents[3] / "share" / "kicad" / "footprints"
+if not FP_LIB.is_dir():
+    FP_LIB = pathlib.Path("%LOCALAPPDATA%/Programs/KiCad/9.0/share/kicad/footprints")
+
+MM = pcbnew.FromMM
+LAYER = {"F.Cu": pcbnew.F_Cu, "B.Cu": pcbnew.B_Cu}
+
+# Design rules: inside JLCPCB's standard (cheapest) 2-layer process, which allows 0.127 mm track and gap,
+# 0.3 mm drills, 0.15 mm via ring, 0.3 mm copper to a routed edge, 1.0 mm silkscreen text with a
+# 0.153 mm stroke, 0.15 mm silkscreen to pads.
+CLEARANCE = 0.2
+TRACK_MIN = 0.25
+VIA_D, VIA_DRILL = 0.6, 0.3
+EDGE_CLEAR = 0.3
+HOLE_CLEAR = 0.25
+HOLE_TO_HOLE = 0.5
+POUR_CLEAR = 0.3
+SILK_TEXT, SILK_STROKE, SILK_TO_PAD = 1.0, 0.16, 0.15
+CORNER_R = 1.0
+
+
+def pt(x, y):
+    return pcbnew.VECTOR2I(MM(x), MM(y))
+
+
+def setup_rules(brd):
+    ds = brd.GetDesignSettings()
+    ds.m_TrackMinWidth = MM(TRACK_MIN)
+    ds.m_MinClearance = MM(CLEARANCE)
+    ds.m_CopperEdgeClearance = MM(EDGE_CLEAR)
+    ds.m_HoleClearance = MM(HOLE_CLEAR)
+    ds.m_ViasMinSize = MM(VIA_D)
+    ds.m_MinThroughDrill = MM(VIA_DRILL)
+    ds.m_HoleToHoleMin = MM(HOLE_TO_HOLE)
+    ds.m_MinSilkTextHeight = MM(SILK_TEXT)
+    ds.m_MinSilkTextThickness = MM(SILK_STROKE)
+    ds.m_SilkClearance = MM(SILK_TO_PAD)
+    nc = ds.m_NetSettings.GetDefaultNetclass()
+    nc.SetClearance(MM(CLEARANCE))
+    nc.SetTrackWidth(MM(TRACK_MIN))
+    nc.SetViaDiameter(MM(VIA_D))
+    nc.SetViaDrill(MM(VIA_DRILL))
+
+
+def add_nets(brd):
+    nets = {}
+    for name in B.NETS:
+        n = pcbnew.NETINFO_ITEM(brd, "/" + name)     # as the schematic's labels name them
+        brd.Add(n)
+        nets[name] = n
+    return nets
+
+
+def place_parts(brd, nets):
+    pad_net = {rp: n for n, pads in B.NETS.items() for rp in pads}
+    for p in B.PARTS:
+        lib, name = p.footprint.split(":")
+        fp = pcbnew.FootprintLoad(str(FP_LIB / f"{lib}.pretty"), name)
+        if fp is None:
+            raise SystemExit(f"footprint not found: {p.footprint}")
+        brd.Add(fp)
+        fp.SetFPID(pcbnew.LIB_ID(lib, name))
+        fp.SetPath(pcbnew.KIID_PATH(f"/{B.sym_uuid(p.ref)}"))
+        fp.SetReference(p.ref)
+        fp.SetValue(p.value)
+        fp.SetPosition(pt(p.x, p.y))
+        fp.SetOrientationDegrees(p.rot)
+        if p.side == "back":
+            fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+        fp.Reference().SetVisible(False)        # assembly drawing carries the references
+        if p.dnp:
+            fp.SetDNP(True)
+        # pads: check positions against board.pad_at, then assign nets
+        by_num = {}
+        for pad in fp.Pads():
+            by_num.setdefault(pad.GetNumber(), []).append(pad)
+        for num, pads in by_num.items():
+            want = sorted(B.pad_at(p.ref, num, i) for i in range(len(pads)))
+            got = sorted((round(pcbnew.ToMM(q.GetPosition().x), 3), round(pcbnew.ToMM(q.GetPosition().y), 3))
+                         for q in pads)
+            for (wx, wy), (gx, gy) in zip(want, got):
+                if abs(wx - gx) > 0.01 or abs(wy - gy) > 0.01:
+                    raise SystemExit(f"{p.ref} pad {num}: board.py says {want}, KiCad has {got}")
+            if (p.ref, num) in pad_net:
+                for q in pads:
+                    q.SetNet(nets[pad_net[(p.ref, num)]])
+            elif (p.ref, num) in B.NC_PINS:
+                # the name KiCad gives an unconnected pin's net, so schematic parity matches
+                nc = pcbnew.NETINFO_ITEM(brd, f"unconnected-({p.ref}-{B.NC_PINS[(p.ref, num)]}-Pad{num})")
+                brd.Add(nc)
+                for q in pads:
+                    q.SetNet(nc)
+            if (p.ref, num) in B.PAD_TRIM:
+                for q in pads:
+                    trim_pad(fp, q, *B.PAD_TRIM[(p.ref, num)])
+
+
+def trim_pad(fp, pad, outer, top, bottom):
+    """Shave a rectangular pad (square to the board) by the given mm on its outer, top and bottom sides."""
+    bb = pad.GetBoundingBox()
+    l, t, r, b = (pcbnew.ToMM(v) for v in (bb.GetLeft(), bb.GetTop(), bb.GetRight(), bb.GetBottom()))
+    if pad.GetPosition().x > fp.GetPosition().x:
+        r -= outer
+    else:
+        l += outer
+    t, b = t + top, b - bottom
+    w, h = r - l, b - t
+    if round(pad.GetOrientation().AsDegrees()) % 180:
+        w, h = h, w
+    pad.SetSize(pt(w, h))
+    pad.SetPosition(pt((l + r) / 2, (t + b) / 2))
+
+
+def add_peg_holes(brd):
+    for i, x in enumerate(B.PEG_X):
+        fp = pcbnew.FOOTPRINT(brd)
+        brd.Add(fp)
+        fp.SetReference(f"H{i + 1}")
+        fp.SetValue("peg")
+        fp.Reference().SetVisible(False)
+        fp.Value().SetVisible(False)
+        fp.SetAttributes(pcbnew.FP_EXCLUDE_FROM_BOM | pcbnew.FP_EXCLUDE_FROM_POS_FILES | pcbnew.FP_BOARD_ONLY)
+        pad = pcbnew.PAD(fp)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_NPTH)
+        pad.SetShape(pcbnew.PAD_SHAPE_CIRCLE)
+        pad.SetSize(pt(B.PEG_HOLE, B.PEG_HOLE))
+        pad.SetDrillSize(pt(B.PEG_HOLE, B.PEG_HOLE))
+        pad.SetLayerSet(pcbnew.PAD.UnplatedHoleMask())
+        fp.Add(pad)
+        fp.SetPosition(pt(-x, 0))
+
+
+def add_outline(brd):
+    w, h, r = B.BOARD_W / 2, B.BOARD_H / 2, CORNER_R
+
+    def seg(a, b):
+        s = pcbnew.PCB_SHAPE(brd, pcbnew.SHAPE_T_SEGMENT)
+        s.SetLayer(pcbnew.Edge_Cuts)
+        s.SetWidth(MM(0.05))
+        s.SetStart(pt(*a))
+        s.SetEnd(pt(*b))
+        brd.Add(s)
+
+    def arc(c, start):
+        s = pcbnew.PCB_SHAPE(brd, pcbnew.SHAPE_T_ARC)
+        s.SetLayer(pcbnew.Edge_Cuts)
+        s.SetWidth(MM(0.05))
+        s.SetCenter(pt(*c))
+        s.SetStart(pt(*start))
+        s.SetArcAngleAndEnd(pcbnew.EDA_ANGLE(90, pcbnew.DEGREES_T), True)
+        brd.Add(s)
+
+    seg((-w + r, -h), (w - r, -h))
+    seg((w, -h + r), (w, h - r))
+    seg((w - r, h), (-w + r, h))
+    seg((-w, h - r), (-w, -h + r))
+    arc((w - r, -h + r), (w - r, -h))
+    arc((w - r, h - r), (w, h - r))
+    arc((-w + r, h - r), (-w + r, h))
+    arc((-w + r, -h + r), (-w, -h + r))
+
+
+def add_tracks(brd, nets):
+    for net, layer, width, pts in B.TRACKS:
+        for a, b in zip(pts, pts[1:]):
+            t = pcbnew.PCB_TRACK(brd)
+            t.SetStart(pt(*a))
+            t.SetEnd(pt(*b))
+            t.SetWidth(MM(width))
+            t.SetLayer(LAYER[layer])
+            t.SetNet(nets[net])
+            brd.Add(t)
+    for net, x, y in B.VIAS:
+        v = pcbnew.PCB_VIA(brd)
+        v.SetViaType(pcbnew.VIATYPE_THROUGH)
+        v.SetPosition(pt(x, y))
+        v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
+        v.SetWidth(pcbnew.F_Cu, MM(VIA_D))
+        v.SetDrill(MM(VIA_DRILL))
+        v.SetNet(nets[net])
+        brd.Add(v)
+
+
+def add_hole_keepouts(brd):
+    """Rule areas that keep the GND pours clear of every unplated hole (the filler leaves them alone)."""
+    import math
+    for fp in brd.GetFootprints():
+        for pad in fp.Pads():
+            if pad.GetAttribute() != pcbnew.PAD_ATTRIB_NPTH:
+                continue
+            c = pad.GetPosition()
+            r = pcbnew.ToMM(pad.GetDrillSize().x) / 2 + POUR_CLEAR + 0.05
+            z = pcbnew.ZONE(brd)
+            z.SetIsRuleArea(True)
+            z.SetLayerSet(pcbnew.LSET.AllCuMask())
+            z.SetDoNotAllowCopperPour(True)
+            z.SetDoNotAllowTracks(False)
+            z.SetDoNotAllowVias(False)
+            z.SetDoNotAllowPads(False)
+            z.SetDoNotAllowFootprints(False)
+            ol = z.Outline()
+            ol.NewOutline()
+            for i in range(16):
+                a = 2 * math.pi * i / 16
+                ol.Append(c.x + MM(r * math.cos(a)), c.y + MM(r * math.sin(a)))
+            brd.Add(z)
+
+
+def trim_silk(brd):
+    """Drop part-outline silkscreen that would print on another part's exposed copper (the LED and wire
+    pads show on both sides) or run off the board; the reference designators are on the assembly drawing."""
+    edge = brd.GetBoardEdgesBoundingBox()
+    edge.Inflate(-MM(SILK_TO_PAD + 0.05))
+    fps = list(brd.GetFootprints())
+    for fp in fps:
+        silk = pcbnew.B_SilkS if fp.IsFlipped() else pcbnew.F_SilkS
+        cu = pcbnew.B_Cu if fp.IsFlipped() else pcbnew.F_Cu
+        others = [p for o in fps if o.GetReference() != fp.GetReference() for p in o.Pads() if p.IsOnLayer(cu)]
+        for item in list(fp.GraphicalItems()):
+            if item.GetLayer() != silk:
+                continue
+            if isinstance(item, pcbnew.PCB_SHAPE) and item.GetWidth() < MM(SILK_STROKE):
+                item.SetWidth(MM(SILK_STROKE))          # the fab's thinnest printable line
+            bb = item.GetBoundingBox()
+            bb.Inflate(MM(0.2))
+            off_board = not edge.Contains(item.GetBoundingBox())
+            if off_board or any(bb.Intersects(p.GetBoundingBox()) for p in others):
+                fp.Remove(item)
+
+
+def set_project_severities():
+    """The footprints differ from their library copies on purpose (trim_silk), so DRC need not say so."""
+    pro = HERE / "led-board.kicad_pro"
+    data = json.loads(pro.read_text(encoding="utf-8"))
+    data["board"]["design_settings"]["rule_severities"]["lib_footprint_mismatch"] = "ignore"
+    pro.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def write_rules():
+    """Project DRC rules beyond the board setup's: the switch's own locating holes may sit at JLCPCB's
+    0.2 mm minimum from its (trimmed) pads rather than the board-wide 0.25 mm, and the wire pads may take
+    one thermal spoke where the USB pair passes them."""
+    (HERE / "led-board.kicad_dru").write_text(
+        "(version 1)\n"
+        "(rule \"SW1 land pattern\"\n"
+        "  (condition \"A.memberOfFootprint('SW1') && B.memberOfFootprint('SW1')\")\n"
+        "  (constraint hole_clearance (min 0.2mm)))\n"
+        "(rule \"wire pads\"\n"
+        "  (condition \"A.memberOfFootprint('J2') || A.memberOfFootprint('J3')\")\n"
+        "  (constraint min_resolved_spokes 1))\n")
+
+
+def add_gnd_pours(brd, nets):
+    w, h = B.BOARD_W / 2, B.BOARD_H / 2
+    for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
+        z = pcbnew.ZONE(brd)
+        z.SetLayer(layer)
+        z.SetNet(nets["GND"])
+        z.SetLocalClearance(MM(POUR_CLEAR))
+        z.SetMinThickness(MM(0.25))
+        z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)
+        z.SetThermalReliefGap(MM(0.3))
+        z.SetThermalReliefSpokeWidth(MM(0.4))
+        z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
+        ol = z.Outline()
+        ol.NewOutline()
+        for x, y in ((-w, -h), (w, -h), (w, h), (-w, h)):
+            ol.Append(MM(x), MM(y))
+        brd.Add(z)
+    pcbnew.ZONE_FILLER(brd).Fill(brd.Zones())
+
+
+def add_text(brd, text, x, y, back=True, size=0.8, rot=0):
+    t = pcbnew.PCB_TEXT(brd)
+    t.SetText(text)
+    t.SetPosition(pt(x, y))
+    t.SetLayer(pcbnew.B_SilkS if back else pcbnew.F_SilkS)
+    t.SetTextSize(pt(size, size))
+    t.SetTextThickness(MM(SILK_STROKE))
+    t.SetTextAngleDegrees(rot)
+    if back:
+        t.SetMirrored(True)
+    brd.Add(t)
+
+
+def add_silkscreen(brd):
+    for text, x, y, back, size, rot in getattr(B, "SILK", []):
+        add_text(brd, text, x, y, back, size, rot)
+
+
+def dump(brd, path):
+    out = {"pads": [], "courtyards": [], "tracks": [], "vias": []}
+    for fp in brd.GetFootprints():
+        back = fp.IsFlipped()
+        cy = fp.GetCourtyard(pcbnew.B_CrtYd if back else pcbnew.F_CrtYd).BBox()
+        out["courtyards"].append({"ref": fp.GetReference(), "back": back,
+                                  "box": [pcbnew.ToMM(cy.GetLeft()), pcbnew.ToMM(cy.GetTop()),
+                                          pcbnew.ToMM(cy.GetRight()), pcbnew.ToMM(cy.GetBottom())]})
+        for pad in fp.Pads():
+            bb = pad.GetBoundingBox()
+            out["pads"].append({"ref": fp.GetReference(), "num": pad.GetNumber(), "net": pad.GetNetname(),
+                                "tht": pad.GetAttribute() in (pcbnew.PAD_ATTRIB_PTH, pcbnew.PAD_ATTRIB_NPTH),
+                                "back": back, "x": pcbnew.ToMM(pad.GetPosition().x),
+                                "y": pcbnew.ToMM(pad.GetPosition().y),
+                                "box": [pcbnew.ToMM(bb.GetLeft()), pcbnew.ToMM(bb.GetTop()),
+                                        pcbnew.ToMM(bb.GetRight()), pcbnew.ToMM(bb.GetBottom())]})
+    for net, layer, width, pts in B.TRACKS:
+        out["tracks"].append({"net": net, "layer": layer, "w": width, "pts": pts})
+    for net, x, y in B.VIAS:
+        out["vias"].append({"net": net, "x": x, "y": y})
+    pathlib.Path(path).write_text(json.dumps(out))
+
+
+def main():
+    brd = pcbnew.NewBoard(str(PCB))
+    setup_rules(brd)
+    nets = add_nets(brd)
+    place_parts(brd, nets)
+    add_peg_holes(brd)
+    add_outline(brd)
+    trim_silk(brd)
+    add_tracks(brd, nets)
+    add_hole_keepouts(brd)
+    add_gnd_pours(brd, nets)
+    write_rules()
+    add_silkscreen(brd)
+    pcbnew.SaveBoard(str(PCB), brd)
+    set_project_severities()
+    print(f"wrote {PCB.relative_to(HERE.parents[1])}")
+    if len(sys.argv) > 1:
+        dump(brd, sys.argv[1])
+
+
+if __name__ == "__main__":
+    main()

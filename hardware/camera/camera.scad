@@ -28,20 +28,25 @@
 //               them and you want standoffs as well). The USB cable snaps into a groove in its bottom edge,
 //               right of the kickstand lugs, so it drapes clear of them. Outer face down.
 //
-// USB: the cable is soldered to the four through-holes on the back of the board, behind the USB-C socket
-// (5V, D-, D+, GND); the socket stays empty. The cable runs along the pod's floor behind the board to the
-// cover's groove. Use a USB 2.0 cable (a cut-down USB-A cable will do) and keep D+ and D- twisted right up to
-// the board. The socket's edge goes at the bottom; if the picture comes out upside down, rotate it 180 deg
-// in the tracker (that also swaps left and right).
+// USB: the cable comes in through the cover's groove and runs along the pod's floor behind the camera
+// board; its jacket stops there and its four wires pass under the camera board's bottom edge (wire_gap) to
+// the LED board's "USB IN" pads. A short 4-wire flat cable goes back the same way, at the other side, from
+// the LED board's "TO CAMERA" pads to the four through-holes behind the camera's USB-C socket (5V, D-, D+,
+// GND); the socket stays empty. Use a USB 2.0 cable (a cut-down USB-A cable will do) and keep D+ and D-
+// twisted right up to the board. The socket's edge goes at the bottom; if the picture comes out upside
+// down, rotate it 180 deg in the tracker (that also swaps left and right).
 //
 // Lenses: the front wall bears on the lens holders' front faces; each lens's barrel passes through a hole in
 // it and its wide front ring sits outside the pod, in front of the wall, as on the IR mount. To assemble,
 // unscrew the lenses, put the board in from the back, fit the cover, then screw the lenses back in through
 // the front and focus them.
 //
-// IR LEDs: 4 x 5 mm 850 nm (Vishay TSHG6400) pushed through holes in the front wall from inside, their
-// flanges against the wall. Their wires go down and under the board's bottom edge (wire_gap) to the 5 V and
-// GND pads on its back: two strings of two LEDs in series, each with a 33 ohm resistor, about 60 mA each.
+// IR LEDs: 4 x 5 mm 850 nm (Vishay TSHG6400) through holes in the front wall, their flanges against the
+// wall, soldered to the IR LED and power board (hardware/led-board) right behind them. That board sits on
+// two pegs on the wall's inside, between the lens holders; it drives the LEDs at a set current, carries a
+// green power light that shows through a hole between the middle LEDs, and switches the camera's power
+// with a button on its top edge, worked through the top wall by the plunger.
+//   plunger   : the power button's plunger. Prints flange down; drop it into its hole from inside.
 //   kickstand : a tapered arm with a felt pad recess on its foot. Prints flat.
 //   knob_tilt, knob_kick, nut : printed M10 x 1.5 thumbscrews and their hex nuts (print 2 nuts). The nut and
 //               the kick knob are the same as the IR mount's; the tilt knob is longer (wider pod walls).
@@ -55,7 +60,7 @@
 // lenses' fronts); the lens spacing, holder and lens sizes are scaled from its photos. Measure yours and
 // change the numbers under "camera board" before printing.
 //
-// Parts: part = "frame" | "yoke" | "case" | "cover" | "pin" | "kickstand" | "knob_tilt" | "knob_kick"
+// Parts: part = "frame" | "yoke" | "case" | "cover" | "pin" | "kickstand" | "knob_tilt" | "knob_kick" | "plunger"
 //               | "nut" | "assembly" | "exploded"
 //   sh tools/openscad.sh -D 'part="frame"' -o frame.stl camera.scad
 // Test entry points: part = "checks" (echoes CHECK lines) and "interference" (renders an overlap that
@@ -118,7 +123,40 @@ led_x      = [-17, -7, 7, 17];   // LED centres along the pod
 led_hole   = 5.2;    // through the front wall for the 5 mm body; the LED stops on its flange inside
 led_flange = 5.8;    // flange diameter
 led_len    = 8.6;    // flange's back face to the dome's tip
-wire_gap   = 1.5;    // under the board: the LED wires pass round its bottom edge to the pads on its back
+led_flange_t = 1.0;  // flange thickness: the LED board sits right behind the flanges
+wire_gap   = 1.5;    // under the camera board: the USB wires and the flat cable pass round its bottom edge
+
+/* ---- IR LED and power board (hardware/led-board; board.py holds the originals, tests check they agree) ---- */
+// It sits between the front wall and the camera board, between the lens holders, on two pegs moulded on
+// the wall's inside. The LEDs stand on its front; its parts and wire pads are on its back.
+ledb_w     = 46;     // board.py BOARD_W
+ledb_h     = 16;     // board.py BOARD_H; centred on the optical axis
+ledb_t     = 1.6;
+ledb_parts = 1.5;    // its back-side parts and trimmed leads, behind the board
+peg_x      = [12, -12];   // board.py PEG_X, mirrored (scad x = -KiCad X)
+peg_d      = 2.0;    // into the board's 2.3 mm holes
+peg_len    = led_flange_t + ledb_t + 0.5;
+ind_x      = 0;      // green power light (board.py IND_X): a 3 mm LED through the front wall
+ind_hole   = 3.1;
+ind_flange = 3.8;
+// power button: SW1 (Alps SKRTLAE010) on the board's top edge, worked through the top wall by a plunger
+btn_x      = 0;      // -board.py SW_ACT_X
+sw_act_h   = 1.75;   // board.py SW_ACT_H: actuator centre behind the board's back face
+sw_act_proud = 0.29; // board.py SW_ACT_PROUD: actuator face above the board's top edge
+sw_travel  = 0.25;   // board.py SW_TRAVEL
+sw_body    = [3.9, 3.5, 2.9];   // switch body: along the board, behind it, down from the actuator end
+btn_hole   = 3.4;    // through the top wall
+plunger_d  = 3.0;    // its shank
+plunger_proud = 1.2; // shank's top above the pod's top at rest
+plunger_flange_t = 0.8;   // inside, in a pocket in the wall's underside: keeps it in, bears on the actuator
+plunger_flange = [6, 3.4];   // flange, along x and y: wide along the pod; it reaches forward only to the
+                     // board's back face, so the board's top edge can't stop it
+// wires under the camera board's bottom edge (scad x ranges): the USB cable's four wires go to the board's
+// "USB IN" pads, the flat cable from its "TO CAMERA" pads to the camera's
+usb_wires_x = [2.54 - 0.8, 10.16 + 0.8];
+flat_x     = [-10.16 - 0.8, -2.54 + 0.8];
+usb_wire_d = 1.1;
+flat_t     = 1.0;
 
 /* ---- pod (camera case) ---- */
 edge_r  = 1.5;       // radius on every outside edge
@@ -183,7 +221,7 @@ kn_t3      = 8;              // nut-side lug, with the nut pocket
 /* ---- printed M10 thumbscrews and nuts ---- */
 thr_d    = 10;               // M10 x 1.5, printed
 thr_p    = 1.5;
-thread_clear = 0.3;          // on the diameter, nut vs bolt
+thread_clear = 0.6;          // on the diameter, nut vs bolt (0.3 printed too tight to turn)
 hn_af    = 14;               // printed nut across flats
 hn_t     = 5;
 kh_d     = 20;               // knob head
@@ -244,6 +282,16 @@ ck_y      = [tilt_axis[0] - 16, tilt_axis[0] + 16];  // cheeks' base
 kick_axis = [kick_y, kick_z];                        // world (y, z)
 pad_y     = [min(ck_y[0], kick_y - kn_r - 1), ck_y[1]];   // rear pad: under the yoke and over the lugs
 dowel_len = dowel_fin + dowel_in - 0.6;              // 0.3 short of each hole's end: room for glue
+cav_top   = cz_f + cav_h;                            // inside of the top wall
+ledb_f    = y_fin - 0.05 - led_flange_t - 0.05;      // LED board's front face, behind the LED flanges
+ledb_b    = ledb_f - ledb_t;
+ledb_top  = cz_o + ledb_h / 2;                       // its top edge, where the button is
+sw_y      = ledb_b - sw_act_h;                       // the button's actuator (and the plunger's axis)
+act_z     = ledb_top + sw_act_proud;                 // actuator face, at rest
+pf_z0     = act_z + 0.05;                            // plunger flange's underside (on the actuator: 0.05 gap in the model)
+pf_y      = [ledb_b - 0.25 - plunger_flange[1], ledb_b - 0.25];   // flange, behind the board's back face
+pocket_top = pf_z0 + plunger_flange_t + 0.4;         // pocket in the top wall's underside, 0.4 of play above the flange
+plunger_top = cz_top + plunger_proud;
 // a curved monitor's top-front edge comes this far toward the user at x
 function sag(x) = monitor_r > 0 ? monitor_r - sqrt(monitor_r * monitor_r - x * x) : 0;
 
@@ -299,6 +347,16 @@ assert(min([for (x = led_x) abs(x)]) - 1.27 - 0.5 > 4.47, "LED leads run into th
 assert(led_len - 1 - wall < y_lens - y_front, "LED domes stand ahead of the lenses");
 assert(baseline / 2 + holder_w / 2 <= board_w / 2 + 0.5, "lens holders hang off the board's ends");
 assert(baseline / 2 + ring_d / 2 < case_hw - 2, "lens rings stick out past the pod's sides");
+assert(min([for (p = concat(peg_x, [ind_x]), x = led_x) abs(p - x)]) >= led_flange / 2 + max(peg_d, ind_hole) / 2 + 0.5,
+       "a peg or the power light runs into an IR LED's flange");
+assert(ledb_w / 2 <= baseline / 2 - holder_w / 2 - 0.5, "LED board runs into the lens holders");
+assert(ledb_top < cav_top - 0.3 && cz_o - ledb_h / 2 > cz_f + 0.3, "LED board doesn't fit the bay's height");
+assert(abs(btn_x) + btn_hole / 2 < cav_w / 2 - 1 && abs(btn_x) + plunger_flange[0] / 2 + 0.3 < cov_sx - pilot_d / 2 - 1,
+       "button hole runs into a cover screw or the side walls (and the tilt bore in them)");
+assert(pocket_top < cz_top - 0.8, "plunger pocket leaves the top wall too thin");
+assert(plunger_d < btn_hole && plunger_flange[0] > btn_hole + 1 &&
+       pf_y[0] < sw_y - plunger_d / 2 && pf_y[1] >= sw_y + plunger_d / 2 - 0.01, "plunger flange doesn't hold it in its hole");
+assert(max(usb_wire_d, flat_t) <= wire_gap && usb_wires_x[0] > flat_x[1], "wires don't fit under the camera board");
 
 echo(str("pod ", r1(2 * case_hw), " wide x ", r1(y_front - y_back), " deep x ", r1(cz_top), " tall; lenses ",
          baseline, " apart, ", r1(lens_pt(0)[1]), " mm above the monitor top; lens fronts ", r1(y_lens - y_front),
@@ -456,8 +514,13 @@ module case_body() difference() {
       translate([-cav_w / 2, y_cov_in - 1, cz_f]) cube([cav_w, y_fin - y_cov_in + 1, cav_h]);
       // lens holes and the optional filter strip
       for (x = LENS_X) translate([x, y_fin - 1, cz_o]) rotate([-90, 0, 0]) cylinder(d = lens_hole, h = wall + 2, $fn = 96);
-      // IR LEDs, pushed through from inside
+      // IR LEDs, pushed through from inside, and the green power light between them
       for (x = led_x) translate([x, y_fin - 1, cz_o]) rotate([-90, 0, 0]) cylinder(d = led_hole, h = wall + 2, $fn = 32);
+      translate([ind_x, y_fin - 1, cz_o]) rotate([-90, 0, 0]) cylinder(d = ind_hole, h = wall + 2, $fn = 32);
+      // power button: the plunger's hole through the top wall, and the pocket under it for its flange
+      translate([btn_x, sw_y, cav_top - 1]) cylinder(d = btn_hole, h = wall + 2, $fn = 32);
+      translate([btn_x - plunger_flange[0] / 2 - 0.3, pf_y[0] - 0.3, cav_top - 0.01])
+        cube([plunger_flange[0] + 0.6, pf_y[1] - pf_y[0] + 0.6, pocket_top - cav_top + 0.01]);
       if (filter_recess) translate([0, y_front - filter_depth, cz_o]) rotate([-90, 0, 0])
         linear_extrude(filter_depth + 1) offset(r = 1) square([filter_w + 0.4 - 2, filter_h + 0.4 - 2], center = true);
       // cover screw pilots
@@ -465,6 +528,11 @@ module case_body() difference() {
     }
     // optional standoffs from the back of the front face to the board (they print standing)
     for (h = HOLES) translate([h[0], y_fin + 0.01, h[1]]) rotate([90, 0, 0]) cylinder(d = boss_d, h = y_fin - y_board_f + 0.01);
+    // pegs for the LED board, chamfered tips (they print standing)
+    for (x = peg_x) translate([x, y_fin + 0.01, cz_o]) rotate([90, 0, 0]) {
+      cylinder(d = peg_d, h = peg_len - 0.3 + 0.01, $fn = 24);
+      translate([0, 0, peg_len - 0.3]) cylinder(d1 = peg_d, d2 = peg_d - 0.6, h = 0.3, $fn = 24);
+    }
   }
   for (h = HOLES) translate([h[0], y_board_f - 0.01, h[1]]) rotate([-90, 0, 0]) cylinder(d = pilot_d, h = pilot_depth, $fn = 16);
 
@@ -500,6 +568,19 @@ module cover() difference() {
   // USB cable clamp groove: round hole for the cable, a narrower throat from the bottom edge to push it in
   translate([cable_x, y_back - 1, cz_f + cable_d / 2]) rotate([-90, 0, 0]) cylinder(d = cable_d, h = cover_t + tongue_d + 2, $fn = 32);
   translate([cable_x - (cable_d - 0.8) / 2, y_back - 1, -1]) cube([cable_d - 0.8, cover_t + tongue_d + 2, cz_f + cable_d / 2 + 1]);
+}
+
+/* ---------- power button plunger (case frame, at rest on the switch) ---------- */
+// Flange under the top wall, in its pocket: wider than the hole so the plunger can't fall out, and behind
+// the LED board only, so the board's top edge can't stop it. The shank comes up through the hole and stands
+// plunger_proud above the pod. Drop it into its hole from inside before fitting the board. Prints flange down.
+module plunger() {
+  translate([btn_x - plunger_flange[0] / 2, pf_y[0], pf_z0]) cube([plunger_flange[0], pf_y[1] - pf_y[0], plunger_flange_t]);
+  translate([btn_x, sw_y, pf_z0 + plunger_flange_t - 0.01]) {
+    h = plunger_top - (pf_z0 + plunger_flange_t) + 0.01;
+    cylinder(d = plunger_d, h = h - 0.5, $fn = 32);
+    translate([0, 0, h - 0.5 - 0.01]) cylinder(d1 = plunger_d, d2 = plunger_d - 1, h = 0.51, $fn = 32);   // rounded-off top
+  }
 }
 
 /* ---------- kickstand ---------- */
@@ -544,12 +625,34 @@ module led_ghost() color("LightSteelBlue") for (x = led_x) translate([x, y_fin -
   cylinder(d = 4.9, h = led_len - 1 - 2.45, $fn = 24);
   translate([0, 0, led_len - 1 - 2.45]) sphere(d = 4.9, $fn = 24);
 }
-// the soldered USB cable (case frame; assembly views only): off the pads, along the floor behind the board,
-// out through the cover's groove, back over the frame's pad and down behind the monitor
+// the IR LED and power board (case frame): the board on its pegs, its back-side parts as a slab, the
+// button (SW1) on its top edge and the green power light (D5) on its front, through the wall
+module ledb_ghost() {
+  color("DarkGreen") difference() {
+    translate([-ledb_w / 2, ledb_b, cz_o - ledb_h / 2]) cube([ledb_w, ledb_t, ledb_h]);
+    for (x = peg_x) translate([x, ledb_b - 1, cz_o]) rotate([-90, 0, 0]) cylinder(d = 2.3, h = ledb_t + 2, $fn = 24);
+  }
+  color("DimGray") difference() {
+    translate([-ledb_w / 2 + 1, ledb_b - ledb_parts, cz_o - ledb_h / 2 + 1]) cube([ledb_w - 2, ledb_parts - 0.01, ledb_h - 2]);
+    for (x = peg_x) translate([x, ledb_b - ledb_parts - 1, cz_o]) rotate([-90, 0, 0]) cylinder(d = 3.2, h = ledb_parts + 2, $fn = 24);
+  }
+  color("WhiteSmoke") {
+    translate([btn_x - sw_body[0] / 2, ledb_b - sw_body[1], ledb_top - 0.54 - sw_body[2]]) cube(sw_body);
+    translate([btn_x - 0.75, sw_y - 0.6, ledb_top - 0.55]) cube([1.5, 1.2, 0.55 + sw_act_proud]);   // actuator
+  }
+  color("LimeGreen") translate([ind_x, ledb_f + 0.01, cz_o]) rotate([-90, 0, 0]) {
+    cylinder(d = ind_flange, h = 1, $fn = 24);
+    cylinder(d = 3.0, h = 1 + 2.8, $fn = 24);
+    translate([0, 0, 3.8]) sphere(d = 3.0, $fn = 24);
+  }
+}
+// the soldered USB cable (case frame; assembly views only): its jacket ends on the floor behind the camera
+// board, where its wires turn under the board to the LED board; out through the cover's groove, back over
+// the frame's pad and down behind the monitor
 module cable_ghost(len = 45) color("Black") {
   r = cable_d / 2 - 0.05; yc = y_board_b - 1.5 - cable_d / 2; zf = cz_f + cable_d / 2;
   yp = pv[0] + pad_y[0] - 3 - tilt_axis[0]; zp = pv[1] + bar_t - tilt_axis[1] + r + 0.5;   // over the pad's back edge
-  P = [[usb_x, yc, cz_bb + pads_z], [cable_x, yc, zf], [cable_x, y_back - 4, zf], [cable_x, y_back - 8, zp + 2],
+  P = [[(usb_wires_x[0] + usb_wires_x[1]) / 2, yc, zf], [cable_x, yc, zf], [cable_x, y_back - 4, zf], [cable_x, y_back - 8, zp + 2],
        [cable_x, yp + 3, zp], [cable_x, yp, zp - 3], [cable_x, yp, -len]];
   for (i = [0:len(P) - 2]) hull() { translate(P[i]) sphere(r = r, $fn = 16); translate(P[i + 1]) sphere(r = r, $fn = 16); }
 }
@@ -567,6 +670,8 @@ module pod_group(tilt, cover_off = 0) pod_placed(tilt) {
   color(C_POD) pin_t();
   board_ghost();
   led_ghost();
+  ledb_ghost();
+  color(C_KNOB) plunger();
   if (show_cover && cover_off == 0) cable_ghost();
 }
 
@@ -581,6 +686,7 @@ else if (part == "pin") translate([0, 0, pin_len + pin_ht]) rotate([180, 0, 0]) 
 else if (part == "knob_tilt") knob(knob_t_len);                                          // head down
 else if (part == "knob_kick") knob(knob_k_len);
 else if (part == "nut") nut();                                                           // flat
+else if (part == "plunger") translate([-btn_x, -sw_y, -pf_z0]) plunger();                // flange down
 else if (part == "interference") {
   if (which == "knob_tilt") {
     echo("CHECK interference which=knob_tilt");
@@ -600,15 +706,19 @@ else if (part == "interference") {
   }
   if (which == "pod") {
     echo("CHECK interference which=pod");
-    intersection() { pod_placed(angle) { case_body(); cover(); pin_t(); led_ghost(); } union() { yoke(); frame(); knob_t(true); } }
+    intersection() { pod_placed(angle) { case_body(); cover(); pin_t(); led_ghost(); plunger(); } union() { yoke(); frame(); knob_t(true); } }
   }
   if (which == "kick") {
     echo("CHECK interference which=kick");
     intersection() { kick_placed(angle); union() { frame(); yoke(); knob_k(true); nut_k(true); } }
   }
-  if (which == "board") {   // the board, holders, lenses, solder joints and LEDs in the closed pod
+  if (which == "board") {   // both boards, holders, lenses, solder joints, LEDs and the plunger in the closed pod
     echo("CHECK interference which=board");
-    intersection() { union() { board_ghost(); led_ghost(); } union() { case_body(); cover(); nut_t(true); } }
+    union() {
+      intersection() { union() { board_ghost(); led_ghost(); ledb_ghost(); plunger(); } union() { case_body(); cover(); nut_t(true); } }
+      intersection() { ledb_ghost(); union() { board_ghost(); led_ghost(); plunger(); } }
+      intersection() { plunger(); board_ghost(); }
+    }
   }
 }
 else if (part == "checks") {
@@ -620,6 +730,13 @@ else if (part == "checks") {
   for (t = tilt_range) echo(str("CHECK swing tilt=", t, " clear=", r2(swing_clear(t))));
   // the cable leaves the cover this far behind each monitor's back (it then drapes off the pad behind it)
   for (T = monitors) echo(str("CHECK cable T=", T, " clear=", r2(-T - max([for (t = TILTS) cable_exit(t)[0]]) - cable_d / 2)));
+  // LED board: its parts to the camera's USB-C socket, and its button to anything on the camera board as
+  // tall as that socket
+  echo(str("CHECK ledb gap_to_camera=", r2(ledb_b - ledb_parts - (y_board_f + sock_h)),
+           " sw_gap=", r2(ledb_b - sw_body[1] - (y_board_f + sock_h))));
+  // the plunger's top above the pod's top once the switch has operated
+  echo(str("CHECK plunger travel_left=", r2(plunger_proud - sw_travel)));
+  echo(str("CHECK wires gap=", r2(wire_gap - max(usb_wire_d, flat_t)), " apart=", r2(usb_wires_x[0] - flat_x[1])));
   for (T = [10, 15, 20, 25, 30])
     echo(str("TABLE kickstand angle for a ", T, " mm top: ", round(kick_angle(T, 0)), " deg (vertical back), ",
              round(kick_angle(T, 15)), " deg (back 15 deg)"));

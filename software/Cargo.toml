@@ -1,6 +1,6 @@
 [package]
 name = "stereo-headtracker"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 description = "Marker-less stereo face tracker for flight sims, with built-in TrackIR / freetrack output"
 license = "MIT"

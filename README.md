@@ -176,3 +176,14 @@ To build it yourself, see [software/README.md](software/README.md).
 | The renders on this page | see [hardware/render/README.md](hardware/render/README.md) |
 | The app, the DLLs and the installer | `powershell -ExecutionPolicy Bypass -File software\installer\build.ps1` |
 | Hardware tests | `python -m pytest hardware/mount/tests hardware/led-board/tests` |
+
+## Licence
+
+[MIT](LICENSE), for the software and the hardware designs alike.
+
+Some parts come from other projects under their own licences, listed in
+[software/installer/licenses](software/installer/licenses/THIRD-PARTY-NOTICES.txt):
+- the game output is ported from opentrack (ISC);
+- the face models are Google's MediaPipe models (Apache-2.0).
+
+TrackIR is a trademark of NaturalPoint, Inc., which does not endorse this project.

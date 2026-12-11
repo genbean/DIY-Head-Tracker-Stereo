@@ -60,6 +60,7 @@ Write-Host 'models verified'
 & "$rel\make_boards.exe" "$stage\boards"
 if ($LASTEXITCODE -ne 0) { throw 'make_boards failed' }
 Copy-Item installer\licenses\* "$stage\licenses"
+Copy-Item ..\LICENSE "$stage\licenses\LICENSE-MIT-StereoHeadTracker.txt"
 Copy-Item installer\README.txt $stage
 
 # 3. installer

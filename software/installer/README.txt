@@ -60,6 +60,14 @@ Yaw+ turn right, pitch+ look up, roll+ tilt right, in degrees (opentrack's conve
 If an axis moves the wrong way in a game, tick Invert for it in Settings > Game output or
 in the Curves tab.
 
+UPDATES
+At start the program asks GitHub whether a newer version has been released. If one has,
+a bar at the top offers to update. "Update..." says what it will do and waits for you to
+confirm. It opens the new installer (or portable zip) download in your web browser. Close
+Stereo Head Tracker, then run the installer: settings and calibration are kept. Nothing
+is installed by itself, and nothing about you is sent. Turn the check off, or check by
+hand, under Settings > Program updates.
+
 UDP OUTPUT (OPTIONAL)
 Settings > UDP output can also send the pose, without curves, in opentrack's
 "UDP over network" format (default port 4242), for anyone who prefers to use opentrack.

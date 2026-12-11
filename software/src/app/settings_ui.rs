@@ -10,6 +10,7 @@ use stereo_headtracker::gamelist;
 use stereo_headtracker::pipeline::Cmd;
 use stereo_headtracker::settings::{self, binding_name, ModePref, Settings, SourceKind};
 use stereo_headtracker::source::SourceStatus;
+use stereo_headtracker::update;
 
 /// Wide enough for two columns of cards.
 const TWO_COLUMNS_FROM: f32 = 1000.0;
@@ -25,6 +26,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 output(app, &mut c[1]);
                 recenter_key(app, &mut c[1]);
                 before_calibration(app, &mut c[1]);
+                updates(app, &mut c[1]);
                 files(app, &mut c[1]);
             });
         } else {
@@ -34,6 +36,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
             output(app, ui);
             recenter_key(app, ui);
             before_calibration(app, ui);
+            updates(app, ui);
             files(app, ui);
         }
     });
@@ -319,6 +322,56 @@ fn before_calibration(app: &mut App, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         hint(ui, "Rough values used only until a calibration is saved.");
     });
+}
+
+fn updates(app: &mut App, ui: &mut egui::Ui) {
+    let busy = app.update_checking();
+    let found = app.update_found.as_ref().map(|r| r.tag.clone());
+    let status = app.update_status.clone();
+    let install = app.install.describe();
+    let (mut check_now, mut update_now, mut open_page) = (false, false, false);
+    let s = &mut app.settings;
+    card(ui, "Program updates", |ui| {
+        form(ui, "upd", LABEL_W, |ui| {
+            row(ui, "Version", |ui| {
+                ui.label(RichText::new(update::CURRENT).strong());
+                ui.add(egui::Label::new(RichText::new(install).weak()).truncate());
+            });
+            row(ui, "", |ui| {
+                ui.checkbox(&mut s.update_check, "Check for a new version at start")
+                    .on_hover_text("Asks GitHub for the latest release. Nothing is sent about you, and nothing is installed without asking.");
+            });
+            row(ui, "", |ui| {
+                if ui.add_enabled(!busy, egui::Button::new("Check for updates")).clicked() {
+                    check_now = true;
+                }
+                if let Some(tag) = &found {
+                    if ui.add_enabled(!busy, egui::Button::new(RichText::new(format!("Update to {tag}...")).strong())).clicked() {
+                        update_now = true;
+                    }
+                }
+                if ui.button("All releases").on_hover_text(update::RELEASES_PAGE).clicked() {
+                    open_page = true;
+                }
+            });
+            if !status.is_empty() {
+                row(ui, "", |ui| {
+                    ui.add(egui::Label::new(RichText::new(&status).weak()).wrap());
+                });
+            }
+        });
+    });
+    if check_now {
+        app.check_for_update();
+    }
+    if update_now {
+        app.offer_update();
+    }
+    if open_page {
+        if let Err(e) = update::open_url(update::RELEASES_PAGE) {
+            app.update_status = format!("{e:#}");
+        }
+    }
 }
 
 fn files(app: &mut App, ui: &mut egui::Ui) {

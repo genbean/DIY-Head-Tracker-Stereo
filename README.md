@@ -174,6 +174,18 @@ Download the installer or the portable zip from [Releases](../../releases). The 
 
 To build it yourself, see [software/README.md](software/README.md).
 
+### Updates
+
+At start the app asks GitHub, in the background, for the latest release of this repository. If the release is newer than the running version, a banner offers to update. The update method depends on how the app was installed:
+
+- Installed with the setup program: it opens the new `StereoHeadTracker-Setup-<ver>.exe` download in your browser. Close the app, then run the installer.
+- Portable zip: it opens the new portable zip download. Unzip it over the old folder.
+- Built from a git checkout: after you confirm, it runs `git pull --ff-only`. Then rebuild with `cargo build --release`.
+
+The app never runs anything it downloads, and asks before every action. It sends nothing about you; when you are offline or GitHub limits requests, it says nothing. Settings > Program updates has the switch for the check at start and a "Check for updates" button.
+
+For maintainers, the check only sees full releases: drafts and pre-releases are skipped. Each release needs a tag that is the version in `software/Cargo.toml` with a leading `v`, and the two files `build.ps1` makes as assets. The steps are in [software/README.md](software/README.md#releasing).
+
 ## Regenerating everything
 
 | What | Command (from the repository root) |

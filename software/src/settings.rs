@@ -147,6 +147,11 @@ pub struct Settings {
     /// Field of view and baseline assumed until the camera is calibrated.
     pub nominal_hfov_deg: f64,
     pub nominal_baseline_mm: f64,
+
+    /// Ask GitHub for a newer release of this program at start.
+    pub update_check: bool,
+    /// Release tag the user chose to skip (not offered again by the automatic check).
+    pub update_skip: String,
 }
 
 impl Default for Settings {
@@ -180,6 +185,8 @@ impl Default for Settings {
             board: BoardSpec::default(),
             nominal_hfov_deg: 70.0,
             nominal_baseline_mm: 64.0,
+            update_check: true,
+            update_skip: String::new(),
         }
     }
 }

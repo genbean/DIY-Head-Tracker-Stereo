@@ -49,6 +49,59 @@ Axes (opentrack's convention): X+ right, Y+ up, Z+ back. Yaw+ turns right, pitch
 
 64-bit games only.
 
+## Update check
+
+[src/update.rs](src/update.rs) keeps the program itself current:
+
+- At start, unless "Check for a new version at start" is off (Settings > Program updates), the app asks
+  `https://api.github.com/repos/genbean/DIY-Head-Tracker-Stereo/releases/latest` for the latest release, through
+  WinHTTP, in a background thread. A failed automatic check (offline, rate-limited) shows nothing. "Check for
+  updates" in the same card does it on demand and shows the result.
+- The release tag (`v0.3.0`, `0.3.0`, `v0.3`) is compared with `CARGO_PKG_VERSION` as a semantic version: a
+  leading `v` is ignored, numbers compare as numbers, a pre-release (`1.0.0-rc.1`) sorts before its release, and
+  build metadata (`+abc`) is ignored. A tag that is not a version is never treated as newer.
+- If the tag is newer, a banner offers Update... / What's new / Not now / Skip this version. Update... opens a dialog
+  that says what will happen, and acts only when you confirm. What it does depends on how the program was installed:
+
+  | Installed as | Detected by | Update... does |
+  |---|---|---|
+  | git checkout | a folder above the exe holds `.git` | runs `git pull --ff-only` there; then rebuild with `cargo build --release` (Cargo fetches new dependencies) and restart |
+  | setup program | Inno Setup's `unins*.exe` next to the exe | opens the release's `*Setup*.exe` download in the browser; you close the app and run it |
+  | portable | anything else | opens the release's `*portable*.zip` download in the browser |
+
+  If the release has no matching file, it opens the release page. Only `https://github.com/` links from the
+  answer are opened. Nothing downloaded is run by the app.
+
+## Releasing
+
+The update check reads GitHub's "latest release", which skips drafts and pre-releases. A release is seen only when it:
+
+1. is a full release (not a draft, not marked as a pre-release);
+2. has a tag that is the version in `Cargo.toml` with a leading `v`, e.g. `v0.3.0` for `version = "0.3.0"`;
+3. has both files from `build.ps1` attached: `StereoHeadTracker-Setup-<ver>.exe` (for installed copies) and
+   `StereoHeadTracker-<ver>-portable.zip` (for portable copies). Keep those names: the app finds them by
+   "setup"/".exe" and "portable"/".zip".
+
+Steps:
+
+1. Bump `version` in `Cargo.toml`, commit and merge to `main`.
+2. Build:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File software\installer\build.ps1
+   ```
+
+3. Tag and publish, from the repository root (requires the GitHub CLI, `gh`):
+
+   ```powershell
+   gh release create v0.3.0 software/dist/StereoHeadTracker-Setup-0.3.0.exe software/dist/StereoHeadTracker-0.3.0-portable.zip --title "v0.3.0" --generate-notes
+   ```
+
+   This creates the tag on `main`. Leave out `--prerelease`, or the update check won't see the release.
+   To make an existing pre-release visible, use `gh release edit v0.3.0 --prerelease=false --latest`.
+
+`cargo test --lib live_update_check -- --ignored --nocapture` asks the real API and prints what it found.
+
 ## Layout
 
 | | |
@@ -98,7 +151,7 @@ Settings, calibration and the log are kept in `%APPDATA%\StereoHeadTracker`.
 
 | | |
 |---|---|
-| `cargo test --release --lib` | Unit tests: geometry, LM, checkerboard detector, stereo calibration recovery, pose jitter, UDP packet, curves, game key table |
+| `cargo test --release --lib` | Unit tests: geometry, LM, checkerboard detector, stereo calibration recovery, pose jitter, UDP packet, curves, game key table, update check (version comparison, GitHub answers with the network mocked, install detection) |
 | `cargo test --release --manifest-path game-dlls/Cargo.toml` | NPClient signature and encryption round trip |
 | `cargo run --release --bin make_testdata` | Renders a synthetic stereo board sequence and a 3D face sequence with ground truth into `testdata/synthetic` |
 | `cargo run --release --bin e2e_test` | Headless end to end test: calibration wizard, then tracking, then UDP. Writes [docs/reports/e2e_synthetic.md](../docs/reports/e2e_synthetic.md) |

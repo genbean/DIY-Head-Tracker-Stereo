@@ -1,6 +1,6 @@
 # Landmark quality test: stereo_synthetic
 
-Replayed 60 saved frames from `stereo_frames`.
+Replayed 60 saved synthetic stereo frames (MediaPipe's sample portrait, rendered for both lenses).
 
 Image size 1280x800 per view. Models in `models`.
 
@@ -63,11 +63,7 @@ Std dev over frames of (x_left − x_right) for the same point. This is what tur
 | landmarks (rigid set) | 0.175 |
 | patch alignment | 0.029 |
 
-## Overlays (first frame)
+## Overlays
 
-Green = rigid points used for pose, yellow boxes = alignment patches, red = mobile points (lips, lids, brows; excluded), grey = other mesh points.
-
-![left](overlay_left.png)
-
-![right](overlay_right.png)
+`landmark_test` also writes an overlay of the first frame for each lens: green = rigid points used for pose, yellow boxes = alignment patches, red = mobile points (lips, lids, brows; excluded), grey = other mesh points. They aren't kept in the repository because the test image is a photo of a real person.
 

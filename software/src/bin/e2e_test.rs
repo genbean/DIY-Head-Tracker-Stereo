@@ -6,7 +6,7 @@
 //! 2. Tracking: replays the turning face, records the pose for every frame and compares it with
 //!    the known motion; listens on UDP like opentrack would.
 //!
-//! Writes reports/e2e_synthetic.md. Uses its own data folder, never the user's settings.
+//! Writes docs/reports/e2e_synthetic.md. Uses its own data folder, never the user's settings.
 
 use anyhow::{bail, Result};
 use std::fmt::Write as _;
@@ -186,8 +186,9 @@ fn main() -> Result<()> {
     }
     writeln!(report, "\nThe face is a photo with painted-on lighting and modelled depth, so this checks geometry, signs, calibration and plumbing. It does not show how the landmark model behaves on a real face under 850 nm IR. That needs the camera.")?;
     println!("{report}");
-    std::fs::create_dir_all("reports")?;
-    std::fs::write("reports/e2e_synthetic.md", &report)?;
+    let reports = stereo_headtracker::settings::resource_dir().join("../docs/reports");
+    std::fs::create_dir_all(&reports)?;
+    std::fs::write(reports.join("e2e_synthetic.md"), &report)?;
     // csv for plotting
     let mut csv = String::from("seq,frame,lost,true_yaw,true_pitch,yaw,pitch,roll,x,y,z,out_yaw,out_pitch\n");
     for &(seq, l, raw, out) in &rec {

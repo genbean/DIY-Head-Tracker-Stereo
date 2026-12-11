@@ -1,5 +1,5 @@
 // Dimensioned views of the stereo camera mount, for the README.
-//   openscad --projection=ortho --viewall --autocenter --camera=0,0,0,90,0,90,0 -D 'view="side"' -o side.png hardware/camera/dims.scad
+//   openscad --projection=ortho --viewall --autocenter --camera=0,0,0,90,0,90,0 -D 'view="side"' -o side.png hardware/mount/dims.scad
 // view = "side" (from the right, user on the right) | "front" (from the user) | "top"
 include <camera.scad>
 part = "none";       // camera.scad draws nothing itself; this file places the assembly

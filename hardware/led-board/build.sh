@@ -2,7 +2,14 @@
 # Rebuild everything for the IR LED and power board from board.py: schematic, board, checks, ordering
 # files and pictures. Run from Git Bash in the repository root:  sh hardware/led-board/build.sh
 set -e
-KICAD="${KICAD:-$LOCALAPPDATA/Programs/KiCad/9.0/bin}"
+# KiCad 9's bin folder: $KICAD if set, else the per-user or all-users install
+if [ -z "$KICAD" ]; then
+  for d in "$(cygpath -u "$LOCALAPPDATA")/Programs/KiCad/9.0/bin" "$(cygpath -u "$PROGRAMFILES")/KiCad/9.0/bin"; do
+    if [ -x "$d/kicad-cli.exe" ]; then KICAD="$d"; break; fi
+  done
+fi
+if [ -z "$KICAD" ]; then echo "KiCad 9 not found: set KICAD to its bin folder"; exit 1; fi
+export KICAD_DIR="$KICAD"
 CLI="$KICAD/kicad-cli.exe"
 D=hardware/led-board
 PCB=$D/led-board.kicad_pcb

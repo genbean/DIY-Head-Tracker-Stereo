@@ -33,14 +33,15 @@ pub fn calibration_path() -> PathBuf {
 }
 
 /// Folder holding the program's own files: next to the .exe when installed,
-/// the source tree when run with `cargo run`.
+/// the source tree (`software/`, found above `target\release`) when run with `cargo run`.
 pub fn resource_dir() -> PathBuf {
-    if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
-        if d.join("models").is_dir() {
-            return d;
-        }
-    }
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    let Some(exe_dir) = exe_dir else { return PathBuf::from(".") };
+    exe_dir
+        .ancestors()
+        .find(|d| d.join("models").is_dir())
+        .map(Path::to_path_buf)
+        .unwrap_or(exe_dir)
 }
 
 pub fn model_dir() -> PathBuf {

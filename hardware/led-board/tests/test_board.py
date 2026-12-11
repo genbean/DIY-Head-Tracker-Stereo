@@ -8,11 +8,12 @@ import subprocess
 import pytest
 
 import board as B
+from kicad_dir import kicad_cli
 
-KICAD_CLI = "%LOCALAPPDATA%/Programs/KiCad/9.0/bin/kicad-cli.exe"
+KICAD_CLI = kicad_cli() or "kicad-cli-not-found"   # set KICAD_DIR to KiCad 9's bin folder
 HERE = pathlib.Path(B.__file__).parent
 PCB = HERE / "led-board.kicad_pcb"
-SCAD = HERE.parent / "camera" / "camera.scad"
+SCAD = HERE.parent / "mount" / "camera.scad"
 
 
 def NET():

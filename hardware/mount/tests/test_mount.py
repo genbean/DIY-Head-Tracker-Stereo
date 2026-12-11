@@ -1,4 +1,4 @@
-"""Checks on hardware/camera/camera.scad (stereo pod), run through OpenSCAD's command line.
+"""Checks on hardware/mount/camera.scad (stereo pod), run through OpenSCAD's command line.
 
 The model echoes `CHECK <name> k=v ...` lines from part="checks"; part="interference" renders an
 overlap between two parts that must come out empty.

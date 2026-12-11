@@ -1,6 +1,6 @@
 # Builds the release, stages every file the program needs, and compiles the installer.
-#   powershell -ExecutionPolicy Bypass -File installer\build.ps1
-# Output: dist\StereoHeadTracker-Setup-<version>.exe and dist\StereoHeadTracker-<version>-portable.zip
+#   powershell -ExecutionPolicy Bypass -File software\installer\build.ps1
+# Output: software\dist\StereoHeadTracker-Setup-<version>.exe and software\dist\StereoHeadTracker-<version>-portable.zip
 # Needs: Rust (MSVC), Visual Studio Build Tools (for the VC++ runtime files), Inno Setup 6.
 
 $ErrorActionPreference = 'Stop'
@@ -11,11 +11,14 @@ $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
 Write-Host "Stereo Head Tracker $version"
 
 # 1. build
-cargo build --release --bin StereoHeadTracker --bin TrackIR --bin make_boards
+# Keep the build machine's folders out of the binaries: library source paths (in panic messages)
+# are written relative to the user profile, and the exe records only the .pdb's file name.
+$private = "'--remap-path-prefix=$($env:USERPROFILE)=~','-Clink-arg=/PDBALTPATH:%_PDB%'"
+cargo build --release --bin StereoHeadTracker --bin TrackIR --bin make_boards --config "build.rustflags=[$private]"
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 $rel = Join-Path $root 'target\release'
 # the DLLs games load, with the C runtime linked in (games may not have it)
-cargo build --release --manifest-path game-dlls\Cargo.toml --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+crt-static']"
+cargo build --release --manifest-path game-dlls\Cargo.toml --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+crt-static',$private]"
 if ($LASTEXITCODE -ne 0) { throw 'game DLL build failed' }
 $dlls = Join-Path $root 'game-dlls\target\release'
 

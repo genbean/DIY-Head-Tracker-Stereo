@@ -6,7 +6,7 @@
 
 - **Models:** MediaPipe BlazeFace short-range detector plus the Face Landmarker v2 mesh (478 points), both Apache-2.0.
   The ONNX files were checked against Google's original TFLite models: maximum output difference 3.2e-4, at float16 rounding level.
-  See [models/README.md](../models/README.md).
+  See [models/README.md](../../software/models/README.md).
 - **Inference:** ONNX Runtime 1.31 through the `ort` crate. DirectML runs on the GPU; any DX12 GPU works, and it ships as one DLL.
   CPU is the fallback.
   - Both lenses go through the landmark model in one batched call.
@@ -14,7 +14,7 @@
   - Grey frames are copied into all three colour channels.
 - **Detector tiling:** the short-range detector couldn't see a face as small as yours will be (about 16 % of frame width at 66 cm).
   If the whole-frame pass finds nothing, the detector now retries on overlapping square tiles at two zoom levels.
-- **Patch alignment** ([src/align.rs](../src/align.rs)): inverse-compositional Lucas-Kanade with zero-mean normalisation, so it ignores brightness and contrast changes.
+- **Patch alignment** ([src/align.rs](../../software/src/align.rs)): inverse-compositional Lucas-Kanade with zero-mean normalisation, so it ignores brightness and contrast changes.
   Unit tests recover a known 1.37 / −0.62 px shift to better than 0.05 px.
 - **Test tool:** `landmark_test`.
   - **Sources:** a photo turned into a still sequence with added sensor noise, a folder of saved frames, or the live stereo camera.
@@ -69,10 +69,10 @@ That leaves plenty of room in a 20 ms end-to-end budget at 120 fps (8.3 ms per f
 Sit about 65 cm away, look at the screen and hold still for a few seconds:
 
 ```powershell
-.\target\release\landmark_test.exe --camera --frames 240 --save-frames --provider both
+cd software; .\target\release\landmark_test.exe --camera --frames 240 --save-frames --provider both
 ```
 
-That writes `reports\landmark_test\camera\report.md`, overlays for both lenses, and the raw frames.
+That writes `docs\reports\landmark_test\camera\report.md`, overlays for both lenses, and the raw frames.
 The frames can be replayed later with `--frames-dir`, for example with and without the IR floodlight or filter.
 
 **Go / no-go thresholds**, set by the pose simulation:

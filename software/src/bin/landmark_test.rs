@@ -40,7 +40,7 @@ fn parse_args() -> Result<Args> {
     let (mut frames, mut noise, mut channel, mut scale) = (120usize, 2.0f32, None, 1.0f32);
     let (mut device, mut mode, mut save) = (None, None, false);
     let mut providers = vec![Provider::Cpu];
-    let mut out = PathBuf::from("reports/landmark_test");
+    let mut out = stereo_headtracker::settings::resource_dir().join("../docs/reports/landmark_test");
     let mut models = None;
     let mut label = None;
     let mut it = std::env::args().skip(1);

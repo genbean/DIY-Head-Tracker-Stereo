@@ -1,116 +1,178 @@
 # Stereo Head Tracker
 
-Marker-less 6DOF head tracking for flight sims. It uses the SVPRO / MMlove dual OV9281 stereo
-USB camera (2560×800 side-by-side MJPG, about 64 mm baseline). It feeds games directly through
-the TrackIR and freetrack interfaces, the way opentrack does, so no other program is needed.
-It is a single Windows program with a GUI: capture, stereo calibration, face landmarks, pose,
-smoothing, response curves, game output and a recenter hotkey. There is no command-line workflow.
+Marker-less 6DOF head tracking for flight sims, built around a low-cost stereo USB camera.
 
-End-user instructions are in [installer/README.txt](installer/README.txt). That file is installed
-as "Read me".
+- A small 3D-printed pod sits on top of your monitor.
+- It holds an off-the-shelf dual OV9281 global-shutter camera and four 850 nm IR LEDs.
+- A Windows app finds your face in both lenses and works out your head's position and rotation.
+- It feeds that to games through the TrackIR and freetrack interfaces, the way opentrack does, so no other program is needed.
+
+You don't wear anything: no hat clip, no reflectors, no LEDs on your head.
+
+![The camera pod on a curved monitor](docs/images/assembled_front.png)
+
+| | |
+|---|---|
+| **Camera** | SVPRO / MMlove dual OV9281 USB board: two 1280 × 800 global-shutter sensors, sent side by side as 2560 × 800 MJPG, about 64 mm baseline |
+| **Lighting** | 4 × Vishay TSHG6400 850 nm IR LEDs, at a set 40, 60 or 88 mA per string |
+| **Mount** | Hooks over the monitor's top, following its curve. It tilts −15° to +15° and has a kickstand behind. |
+| **Power** | One USB 2.0 cable. A button on the pod switches the camera on and off, and a green light shows when it is on. |
+| **Software** | One Windows program with a GUI: capture, stereo calibration, face landmarks, pose, smoothing, response curves and game output |
+| **Games** | 64-bit TrackIR and freetrack games, with opentrack's game list. Optional UDP output in opentrack's format. |
+
+## Repository layout
+
+| Folder | What's in it |
+|---|---|
+| [`software/`](software/README.md) | The Windows app (Rust), the DLLs games load, the face models, the installer and the dev tools |
+| [`hardware/mount/`](hardware/mount/README.md) | The monitor mount and camera pod (OpenSCAD), printable STLs, assembly |
+| [`hardware/led-board/`](hardware/led-board/README.md) | The IR LED and power board (KiCad, generated from `board.py`): schematic, Gerbers, BOM, soldering |
+| [`hardware/render/`](hardware/render/README.md) | Scripts that make the 3D renders on this page from the OpenSCAD and KiCad sources |
+| [`docs/reports/`](docs/reports) | Accuracy simulations, the camera comparison and the test reports |
 
 ## How it works
 
-1. **Capture** (Media Foundation): the camera picks the side-by-side mode automatically, and only the latest frame is kept.
-2. **Face landmarks**: MediaPipe face detector plus the 478-point Face Landmarker, run through ONNX
-   Runtime (`ort`) on DirectML, falling back to CPU. Each lens is processed separately.
-3. **Rigid points only**: eye corners, nose bridge and tip, cheekbones, lower forehead.
-   The mouth, jaw, brows and eyelids are never used. Ten of the points are refined with stereo patch alignment.
-4. **Reference model**: Recenter averages about 45 frames of triangulated points into a head model.
-   The pivot is 95 mm behind the face.
-5. **Pose**: robust Gauss–Newton on the reprojection error in **both** lenses, using the calibrated
-   intrinsics and the measured baseline (not naive triangulate + Kabsch, which is about 10× noisier).
-6. **One-Euro filter** on each axis, then the **response curves** (Curves tab; monotone cubic
-   through the points you place, mirrored for negative input unless set asymmetric).
-7. **Game output** ([src/game.rs](src/game.rs), ported from opentrack's proto-ft):
-   - The pose goes into the `FT_SharedMem` shared-memory block.
-   - `HKCU\Software\NaturalPoint\NATURALPOINT\NPClient Location` and
-     `HKCU\Software\Freetrack\FreetrackClient` get the folder holding our DLLs.
-   - Games load `NPClient64.dll` (TrackIR) or `freetrackclient64.dll` (freetrack) from there.
-   - A TrackIR game writes its ID into the block. If its entry in the game table has a key,
-     the key is written back, and the DLL encrypts the data with it, as newer TrackIR games expect.
-   - A stand-in `TrackIR.exe` runs alongside, since some games check for that process.
-   - The game table ([src/gamelist.rs](src/gamelist.rs)) is 34 built-in games.
-     - At start, at most once a day, the app fetches opentrack's
-       [`facetracknoir supported games.csv`](https://github.com/opentrack/opentrack/blob/master/settings/facetracknoir%20supported%20games.csv)
-       from GitHub through WinHTTP, in the background, and parses it with opentrack's rules.
-     - If the list has new games or changed keys, a banner offers Update / Not now / Skip this version.
-     - An accepted list is saved as `opentrack games.csv` in the data folder and laid over the built-in games at every start.
-     - Settings > Game output has the switch for the automatic check and a "Check now" button.
-8. Optional **UDP** in opentrack's "UDP over network" format (six little-endian f64: X, Y, Z in
-   cm, then yaw, pitch, roll in degrees), without curves.
+1. **Capture** (Media Foundation): the app picks the camera's side-by-side mode and keeps only the latest frame.
+2. **Face landmarks:** MediaPipe's face detector and 478-point Face Landmarker, run through ONNX Runtime on DirectML (or the CPU) for each lens.
+3. **Rigid points only:** eye corners, nose bridge and tip, cheekbones and lower forehead. The mouth, jaw, brows and eyelids are never used, so talking and blinking don't move the view. Ten of the points are refined by stereo patch alignment.
+4. **Reference model:** Recenter averages about 45 frames of triangulated points into a model of your head. The pivot is 95 mm behind the face.
+5. **Pose:** robust Gauss–Newton on the reprojection error in **both** lenses, using the calibrated lenses and the measured baseline. That is about 10× less noisy than triangulating and fitting the points.
+6. **Smoothing and curves:** a One-Euro filter on each axis, then response curves you draw.
+7. **Game output:** the pose goes into the shared memory that TrackIR and freetrack games read, through the app's own `NPClient64.dll` and `freetrackclient64.dll`. That includes the encryption newer TrackIR games expect. See [software/README.md](software/README.md#game-output) for details.
 
-Axes (opentrack's convention): X+ right, Y+ up, Z+ back. Yaw+ turns right, pitch+ looks up, roll+ tilts right.
+The tracker has been tested end to end on synthetic stereo data:
+- calibration to 0.115 px RMS;
+- yaw error 0.7–0.9° RMS while turning;
+- 0.06° jitter when still;
+- about 6 ms from frame to game.
 
-64-bit games only.
+It has **not yet been tested with the real camera or in a real game.**
 
-## Layout
+## Physical construction
 
-| | |
+The mount has two halves:
+- a **frame and yoke** that hook over the monitor's top;
+- a **camera pod** that turns between the yoke's cheeks.
+
+Everything prints in PLA or PETG without supports, apart from a few round cross holes. The only bought hardware is four M2 screws.
+
+![The mount and pod, exploded](docs/images/exploded.png)
+
+- **Frame:** a flat plate lying on the monitor's top, with two hooks far apart over the front bezel. Its front edge follows the monitor's curve (`monitor_r`, 1800R by default; 0 for flat). It fits tops up to 35 mm thick.
+- **Yoke:** glued flat onto the frame's rear pad, lined up by four printed dowel pins.
+- **Kickstand:** hinged under the rear pad, it reaches down onto the monitor's back. A printed M10 thumbscrew squeezes the hinge lugs to lock its angle.
+- **Tilt:** the pod turns on a printed pin on the right and a printed M10 tilt knob on the left. The knob screws into a nut in the pod's wall and clamps the pod at any angle from −15° to +15°.
+- **Balance:** the camera's weight sits behind the monitor, so the mount wants to tip backward. The hook lips pressing on the bezel's front and the kickstand's foot pushing on the back stop it, with no clamp or adhesive on the monitor.
+
+![Mount from behind, with the kickstand and USB cable](docs/images/assembled_back.png)
+
+### Inside the pod
+
+![The camera pod, exploded](docs/images/pod_exploded.png)
+
+From front to back:
+
+1. **Lenses:** the camera's lenses screw in through the pod's front wall. Their wide front rings sit outside the pod.
+2. **Front wall:** four IR LEDs and the green power light push through it from inside. Their flanges stop against the wall.
+3. **[LED / power board](hardware/led-board/README.md):** sits on two pegs on the wall's inside, right behind the LED flanges, with the LED leads soldered through it. A side-push switch on its top edge sits under the **power button plunger**, which pokes up through the pod's top wall.
+4. **Camera board:** its lens holders bear on the front wall. Wires run under its bottom edge to the LED board.
+5. **Cover:** four countersunk M2 × 8 screws. Two pressers on its inside hold the camera board against the front wall. The USB cable snaps into a groove in its bottom edge.
+
+![Inside the pod with the cover off](docs/images/inside.png)
+
+The full parts list, print orientations, gluing and the 14 assembly steps are in [hardware/mount/README.md](hardware/mount/README.md).
+
+### Bill of materials
+
+| Qty | Part | Notes |
+|---|---|---|
+| 1 | SVPRO or MMlove dual OV9281 stereo USB camera | The 80 × 16.5 mm board. Check that your lenses pass 850 nm; see the IR checks in the mount README. |
+| 1 | LED / power board | Bare board from JLCPCB (`hardware/led-board/fab/led-board-gerbers.zip`), parts from Mouser (`fab/mouser_bom.csv`) |
+| 4 | Vishay TSHG6400 850 nm IR LED, 5 mm | Not on the Mouser BOM |
+| 1 | USB 2.0 cable | A cut-down USB-A cable; its wires are soldered to the LED board |
+| 1 | 4-wire flat cable, under 60 mm | LED board to camera |
+| 4 | M2 × 8 countersunk screws | Cover |
+| 1 set | Printed parts | frame, yoke, 4 dowels, case, cover, pin, plunger, kickstand, tilt knob, kick knob, 2 nuts |
+| | Epoxy or superglue | Yoke to frame, the pin, the board's pegs |
+| | Felt or rubber pad | Kickstand foot |
+
+## Electrical construction
+
+The camera's own USB-C socket is left empty. Instead, one USB cable is soldered to the LED / power board, which switches power on to the camera and the IR LEDs and passes the data lines straight through.
+
+```mermaid
+flowchart LR
+    PC["PC USB port"] -- "5V, D-, D+, 0V" --> J2["USB IN pads"]
+    subgraph board["LED / power board"]
+        J2 -- VBUS --> LATCH["Button latch<br/>SW1, U2 Schmitt buffer,<br/>U1 flip-flop"]
+        LATCH -- gate --> Q5["Q5 P-MOSFET<br/>power switch"]
+        J2 -- VBUS --> Q5
+        Q5 -- CAM_5V --> IR["2 IR LED strings<br/>constant-current sinks"]
+        Q5 -- CAM_5V --> GREEN["Green power light"]
+        Q5 -- CAM_5V --> J3["TO CAMERA pads"]
+        J2 -- "D-, D+ straight through" --> J3
+    end
+    J3 -- "4-wire flat cable" --> CAM["Stereo camera board"]
+```
+
+![LED / power board, front](docs/images/led_board_front.png)
+![LED / power board, back](docs/images/led_board_back.png)
+
+**Power switch.** Q5 (DMG2305UX P-MOSFET) switches USB 5 V onto the camera rail, CAM_5V.
+- A 74LVC1G74 flip-flop (U1) drives Q5, wired to toggle.
+- The button (SW1, an Alps side-push switch) is debounced by R12/C4 (10 ms) and squared up by a 74LVC1G17 Schmitt buffer (U2), which clocks the flip-flop.
+- At plug-in, R13/C6 (100 ms) holds the flip-flop cleared, so the camera always starts **off**.
+- R10/C2 slow Q5's gate for a soft start, so the camera's inrush doesn't dip the USB port.
+- Only the latch runs from the always-on 5 V, and it draws microamps.
+
+**IR LEDs.** The four LEDs are two strings of two. Each string has its own current sink:
+- a BCX56 pass transistor (SOT-89, to carry the heat);
+- an MMBT3904 sense transistor that holds about 0.6 V across the sense resistor.
+
+So the current depends only on R3 and R4, not on the LEDs or the USB voltage:
+
+| R3, R4 | Per string | All four LEDs |
+|---|---|---|
+| 15 Ω | 40 mA | 80 mA |
+| **10 Ω (as built)** | **60 mA** | **120 mA** |
+| 6.8 Ω | 88 mA | 176 mA |
+
+The strings run from CAM_5V, so the IR is only on while the camera is.
+
+**Power light.** The green LED (with R14, 1.5 kΩ, about 2 mA) runs from CAM_5V too. It is lit exactly when the camera has power. Nothing can turn the camera on while the light is off.
+
+**Power budget**, from one USB 2.0 port (500 mA):
+
+| Load | Current |
 |---|---|
-| `src/` | The app (library + `src/app` GUI) |
-| `src/trackir/main.rs` | Stand-in `TrackIR.exe`: waits for the app's process to exit |
-| `game-dlls/` | Separate workspace with the two DLLs games load. No dependencies, static C runtime |
+| Camera | up to about 350 mA (assumed until measured) |
+| IR LEDs at 60 mA per string | 120 mA |
+| Green light and latch | about 2 mA |
+| **Total** | **about 470 mA** |
 
-## Building
+At the 88 mA setting the total could pass 500 mA if the camera draws its assumed maximum. Measure the camera's current before fitting 6.8 Ω.
 
-Requirements: Rust (MSVC toolchain), Visual Studio 2022 Build Tools, Inno Setup 6.
+**Wiring.** Both pad rows read 5V, D−, D+, 0V. Keep D+ and D− twisted as far as you can.
 
-```powershell
-cargo build --release
-```
-
-```powershell
-cargo build --release --manifest-path game-dlls/Cargo.toml --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+crt-static']"
-```
-
-Run from the source tree, the app finds the DLLs in `game-dlls\target\release`. Installed, it finds them next to the exe.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File installer\build.ps1
-```
-
-`build.ps1` does the following:
-- Builds the program, the stand-in TrackIR.exe and the game DLLs.
-- Stages the exe, DirectML.dll, the game DLLs, the app-local VC++ runtime, the models (checked against
-  `models/SHA256SUMS`), the printable boards, the licences and the readme into `dist\stage`.
-- Writes two files:
-  - `dist\StereoHeadTracker-Setup-<ver>.exe`: per-user install to `%LOCALAPPDATA%\Programs`, no administrator rights.
-    The uninstaller clears the two registry values only if they still point at its folder.
-  - `dist\StereoHeadTracker-<ver>-portable.zip`.
-
-Settings, calibration and the log are kept in `%APPDATA%\StereoHeadTracker`.
-
-## Tests and tools
-
-| | |
+| From | To |
 |---|---|
-| `cargo test --release --lib` | Unit tests: geometry, LM, checkerboard detector, stereo calibration recovery, pose jitter, UDP packet, curves, game key table |
-| `cargo test --release --manifest-path game-dlls/Cargo.toml` | NPClient signature and encryption round trip |
-| `cargo run --release --bin make_testdata` | Renders a synthetic stereo board sequence and a 3D face sequence with ground truth into `testdata/synthetic` |
-| `cargo run --release --bin e2e_test` | Headless end to end test: calibration wizard, then tracking, then UDP. Writes [reports/e2e_synthetic.md](reports/e2e_synthetic.md) |
-| `game_client_test --self [game id]` | Acts as a game: loads the DLLs via the registry, registers as a TrackIR game (default 1006, DCS, encrypted), decrypts, checks checksum and values for both protocols |
-| `game_client_test [game id] [--secs=N]` | The same against a running Stereo Head Tracker |
-| `game_client_test --self --update-list` | Fetches and accepts opentrack's game list, then acts as an encrypted game that only that list knows |
-| `pose_check FRAMES_DIR CAL.json [--truth csv]` | Offline pose check on recorded frame pairs |
-| `make_boards OUT_DIR` | Writes the printable A4 and Letter PDFs and a 300 dpi PNG checkerboard |
+| USB cable: red, white, green, black | LED board "USB IN": 5V, D−, D+, 0V |
+| LED board "TO CAMERA": 5V, D−, D+, 0V | Camera board's four through-holes behind its USB-C socket: 5V, D−, D+, GND |
 
-The GUI can replay a folder of `left_*.png` / `right_*.png` pairs: Settings > Camera > Source.
+The schematic is [hardware/led-board/led-board.pdf](hardware/led-board/led-board.pdf). Ordering, soldering order and a power-on check are in [hardware/led-board/README.md](hardware/led-board/README.md).
 
-## Status
+## Software
 
-Tested only on synthetic data (see the e2e report):
-- Calibration: 0.115 px RMS; baseline within 0.03 mm.
-- Tracking a turning 3D face:
-  - Yaw RMS error about 0.7–0.9°; yaw sign correct on every frame.
-  - Still jitter about 0.06° after filtering.
-  - Landmarks 5–16 ms per frame on DirectML.
-  - About 6 ms from frame arrival to output at 120 fps.
-- Game output: `game_client_test` passes for DCS (encrypted) and MSFS 2020 (plain), in-process and against the running app.
-- Game list update: fetched opentrack's live list (745 games, 63 encrypted). The 34 built-in keys match it exactly.
-  A game only in that list (Black Shark, encrypted) decrypts correctly after updating.
+Download the installer or the portable zip from [Releases](../../releases). The installer puts the app in `%LOCALAPPDATA%\Programs` and needs no administrator rights. The end-user guide, installed as "Read me", is [software/installer/README.txt](software/installer/README.txt).
 
-**Not yet tested with the real camera or a real game.** Still to check:
-- How the model handles real faces under 850 nm IR.
-- Real latency and jitter.
-- Each game's axis directions, roll in particular.
+To build it yourself, see [software/README.md](software/README.md).
+
+## Regenerating everything
+
+| What | Command (from the repository root) |
+|---|---|
+| Mount STLs and drawings | `sh hardware/mount/build.sh` |
+| LED board: schematic, board, checks, Gerbers, BOM | `sh hardware/led-board/build.sh` |
+| The renders on this page | see [hardware/render/README.md](hardware/render/README.md) |
+| The app, the DLLs and the installer | `powershell -ExecutionPolicy Bypass -File software\installer\build.ps1` |
+| Hardware tests | `python -m pytest hardware/mount/tests hardware/led-board/tests` |

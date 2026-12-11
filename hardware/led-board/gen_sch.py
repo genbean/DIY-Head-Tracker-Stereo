@@ -14,9 +14,10 @@ import uuid
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import board as B  # noqa: E402
+from kicad_dir import kicad_share  # noqa: E402
 
 SCH = HERE / "led-board.kicad_sch"
-SYM_LIB = pathlib.Path("%LOCALAPPDATA%/Programs/KiCad/9.0/share/kicad/symbols")
+SYM_LIB = (kicad_share() or pathlib.Path("KiCad-not-found")) / "symbols"   # set KICAD_DIR to KiCad 9's bin folder
 G = 2.54
 
 # symbol (library, name) by part

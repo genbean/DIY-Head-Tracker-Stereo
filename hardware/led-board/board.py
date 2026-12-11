@@ -441,4 +441,6 @@ VIAS: list[tuple[str, float, float]] = [
     # the latch capacitors' patches of back pour (C3, C4 and C6's, and C5's), which the VBUS and BTN
     # tracks fence off: down to the front pour, above where VBUS and BTN cross it
     ("GND", -19.3, -5.5), ("GND", -11.15, -6.9),
+    # stitching vias placed by hand in KiCad, in the back pour between string 2's parts and D3/D4
+    ("GND", -18.0, 2.2), ("GND", -14.1, 1.1), ("GND", -10.2, 1.06066),
 ]

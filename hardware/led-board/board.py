@@ -4,7 +4,7 @@ gen_sch.py and gen_pcb.py build the KiCad schematic and board from this module; 
 for JLCPCB (bare board) and the Mouser BOM for hand assembly; the tests check the maths and the topology.
 Pure Python: no KiCad import here.
 
-Circuit (see docs/superpowers/specs/2026-12-09-led-board-design.md):
+Circuit (the schematic is led-board.pdf):
   - USB in (J2) -> VBUS. A 74LVC1G74 flip-flop (U1), clocked by the debounced, Schmitt-buffered button
     (SW1, U2), toggles a P-MOSFET (Q5) that switches VBUS onto CAM_5V. A power-on RC on /CLR keeps it off
     at plug-in. Only the latch lives on VBUS.
@@ -31,7 +31,7 @@ E24 = {round(m * 10 ** k, 6) for k in range(0, 7) for m in (
     8.2, 9.1)}
 SENSE_OHMS = {40: 15.0, 60: 10.0, 90: 6.8}   # R3/R4, by setting (mA); 60 as delivered
 
-# ---- geometry shared with hardware/camera/camera.scad ----
+# ---- geometry shared with hardware/mount/camera.scad ----
 BOARD_W = 46.0
 BOARD_H = 16.0
 LED_X = (-17, -7, 7, 17)     # camera.scad led_x: D1..D4

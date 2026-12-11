@@ -1,6 +1,6 @@
 #!/bin/sh
 # Exports the stereo camera mount STLs and preview images. Run in Git Bash:
-#   sh hardware/camera/build.sh
+#   sh hardware/mount/build.sh
 # The knobs and the nut are slow to render (printed threads, about half a minute each).
 set -e
 cd "$(dirname "$0")"

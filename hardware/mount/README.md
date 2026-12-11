@@ -1,17 +1,19 @@
 # Stereo camera monitor mount
 
-This is the stereo version of the IR camera mount in `DIY-Head-Tracker-IR-camera/camera`. It uses the same frame, yoke and kickstand, with a long, low pod that holds a dual OV9281 board and four IR LEDs. The SVPRO and MMlove listings show the same 80 × 16.5 mm board.
+A monitor-top mount with a long, low pod that holds a dual OV9281 stereo camera board and four IR LEDs. The SVPRO and MMlove listings show the same 80 × 16.5 mm board. Everything is in one OpenSCAD file, [camera.scad](camera.scad).
 
-Changes from the IR mount:
-- **Frame:** its front edge follows a curved monitor's radius (`monitor_r`, default 1800R; 0 for a flat monitor).
-- **Yoke:** glued flat onto the frame and lined up by four printed dowel pins; there are no screws.
+- **Frame:** lies flat on the monitor's top, with two hooks over the front bezel. Its front edge follows a curved monitor's radius (`monitor_r`, default 1800R; 0 for a flat monitor).
+- **Yoke:** glued flat onto the frame's rear pad and lined up by four printed dowel pins; there are no screws.
+- **Kickstand:** hinged under the rear pad, it reaches down onto the monitor's back. The camera's weight sits behind the monitor, so the hooks on the front bezel and the kickstand on the back hold the mount without a clamp.
 - **Pivots:** the pod turns in round holes in both cheeks. On the left, the printed M10 tilt knob goes into a nut in the pod's wall; on the right, a printed pin is glued into the pod.
 
-![front](img/view_front.png) ![back](img/view_back.png)
+![The mount on a monitor](../../docs/images/assembled_front.png)
 
-![exploded, from below](img/view_dowels.png)
+![The mount, exploded](../../docs/images/exploded.png)
 
-![dimensions, front](img/dims_front.png) ![dimensions, side](img/dims_side.png)
+![The pod, exploded](../../docs/images/pod_exploded.png)
+
+![Dimensions, front](img/dims_front.png) ![Dimensions, side](img/dims_side.png)
 
 ## Measure the board first
 
@@ -39,7 +41,7 @@ The model's checks fail if the values don't fit together:
 
 ## Lenses
 
-The lens front rings are about 20 mm across, wider than the board is tall. So they sit outside the pod, 8 mm proud of its front face, as on the IR mount.
+The lens front rings are about 20 mm across, wider than the board is tall. So they sit outside the pod, 8 mm proud of its front face.
 
 The front wall bears on the four lens holders' front faces, and each lens's narrower barrel passes through a 14 mm hole.
 
@@ -135,6 +137,8 @@ If the board rattles, put a little foam tape on the pressers.
 ## Build and test
 
 ```sh
-sh hardware/camera/build.sh             # STLs into stl/, images into img/
-python -m pytest hardware/camera/tests  # geometry checks and interference renders
+sh hardware/mount/build.sh             # STLs into stl/, images into img/
+python -m pytest hardware/mount/tests  # geometry checks and interference renders
 ```
+
+The renders above come from [hardware/render](../render/README.md).

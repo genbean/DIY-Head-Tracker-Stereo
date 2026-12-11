@@ -9,6 +9,8 @@ A 46 × 16 mm board that sits inside the camera pod, between its front wall and 
 ![Front](img/front.png)
 ![Back](img/back.png)
 
+A block diagram, the power budget and 3D renders of the board are in the [main README](../../README.md#electrical-construction).
+
 ## Circuit
 
 The schematic is [led-board.pdf](led-board.pdf). In short:

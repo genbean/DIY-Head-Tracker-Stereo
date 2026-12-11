@@ -6,7 +6,7 @@ All numbers are simulated. Nothing is measured on hardware yet. The method is a 
 - 60 mm stereo baseline
 
 Pose is solved by minimising reprojection error, which is the best a given level of 2D noise allows.
-Script: [tools/accuracy_sim.py](../tools/accuracy_sim.py). Full output: [accuracy_sim_output.md](accuracy_sim_output.md).
+Script: [tools/accuracy_sim.py](../../software/tools/accuracy_sim.py). Full output: [accuracy_sim_output.md](accuracy_sim_output.md).
 
 There are two kinds of error:
 - **Jitter (precision):** frame-to-frame noise while you hold still. You see it as a shaking view.

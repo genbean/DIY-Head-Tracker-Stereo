@@ -1,8 +1,7 @@
 // DIY Head Tracker - stereo camera monitor mount (OpenSCAD 2021+)
 //
-// The stereo version of the IR camera mount (DIY-Head-Tracker-IR-camera/camera/camera.scad): the same frame,
-// yoke, kickstand and printed M10 knobs, with a long, low pod for a dual-lens OV9281 board, 2560 x 800 (the
-// SVPRO and MMlove listings show the same 80 x 16.5 mm board).
+// A monitor-top mount (frame, yoke, kickstand and printed M10 knobs) with a long, low pod for a dual-lens
+// OV9281 board, 2560 x 800 (the SVPRO and MMlove listings show the same 80 x 16.5 mm board).
 //
 // A flat frame lies on the monitor's top with two hooks over the front bezel, far apart and well ahead of
 // the camera; its front edge follows a curved monitor's radius (monitor_r). The camera rides in a yoke on the frame's rear pad, behind the monitor, and a kickstand
@@ -19,7 +18,7 @@
 //               torque on the tilt lock. It sits between the cheeks' round holes: on its left, the tilt
 //               knob screws into a nut in its wall; on its right, the pivot pin goes into a socket in its wall.
 //               Four IR LEDs sit in its front wall between the lenses. Prints front face down (it is too
-//               long and thin to stand on its side like the IR pod).
+//               long and thin to stand on its side).
 //   pin       : the right pivot: a round pin glued into the pod, turning in the cheek's round hole. It is a
 //               separate part because the pod could not get a moulded stub into a closed hole in a one-piece
 //               yoke. Prints head down.
@@ -37,7 +36,7 @@
 // down, rotate it 180 deg in the tracker (that also swaps left and right).
 //
 // Lenses: the front wall bears on the lens holders' front faces; each lens's barrel passes through a hole in
-// it and its wide front ring sits outside the pod, in front of the wall, as on the IR mount. To assemble,
+// it and its wide front ring sits outside the pod, in front of the wall. To assemble,
 // unscrew the lenses, put the board in from the back, fit the cover, then screw the lenses back in through
 // the front and focus them.
 //
@@ -49,7 +48,7 @@
 //   plunger   : the power button's plunger. Prints flange down; drop it into its hole from inside.
 //   kickstand : a tapered arm with a felt pad recess on its foot. Prints flat.
 //   knob_tilt, knob_kick, nut : printed M10 x 1.5 thumbscrews and their hex nuts (print 2 nuts). The nut and
-//               the kick knob are the same as the IR mount's; the tilt knob is longer (wider pod walls).
+//               the kick knob is short; the tilt knob is longer (it crosses the pod's wide side wall).
 //
 // Both adjustments are friction locks: loosen the knob, set the angle by hand, tighten.
 //   tilt : the knob goes through the left cheek's round hole into a nut in the pod's left wall and clamps
@@ -62,7 +61,7 @@
 //
 // Parts: part = "frame" | "yoke" | "case" | "cover" | "pin" | "kickstand" | "knob_tilt" | "knob_kick" | "plunger"
 //               | "nut" | "assembly" | "exploded"
-//   sh tools/openscad.sh -D 'part="frame"' -o frame.stl camera.scad
+//   openscad -D 'part="frame"' -o frame.stl camera.scad      (build.sh exports them all)
 // Test entry points: part = "checks" (echoes CHECK lines) and "interference" (renders an overlap that
 // must come out empty); tests/test_mount.py runs both.
 //
@@ -93,6 +92,7 @@ cam_tilt = -5;         // assembly: camera tilt (deg, positive looks up)
 explode = 30;          // exploded view spacing
 which = "";            // interference: which pair to intersect
 angle = 0;             // interference: tilt or kickstand angle for that pair
+piece = "";            // part = "piece": one piece in its assembled place, for the renders (hardware/render)
 
 /* ---- camera board: dual OV9281, SVPRO / MMlove (measure yours) ---- */
 board_w    = 80;     // board length (x)
@@ -767,4 +767,71 @@ else if (part == "exploded") {
     translate([explode, 0, -explode]) nut_k(true);
   }
   translate([0, 0, 2 * explode]) pod_group(0, explode / 2);
+}
+else if (part == "piece") {
+  // One piece at a time, in world coordinates as assembled, the pod level (tilt 0), for hardware/render.
+  // piece = "info" echoes the coordinates the renderer needs instead.
+  phi = kick_angle(monitor_t, back_slope);
+  if (piece == "info") echo(str("INFO {\"tilt_axis\": [", tilt_axis[0], ", ", tilt_axis[1], "], \"kick_axis\": [",
+    kick_axis[0], ", ", kick_axis[1], "], \"ledb_front\": ", cam_pt([ledb_f, cz_o], 0)[0], ", \"axis_z\": ",
+    cam_pt([ledb_f, cz_o], 0)[1], ", \"case_hw\": ", case_hw, ", \"pod_depth\": ", y_front - y_back,
+    ", \"pod_h\": ", cz_top, ", \"monitor_t\": ", monitor_t, "}"));
+  if (piece == "frame") frame();
+  if (piece == "yoke") yoke();
+  if (piece == "dowels") dowels_placed();
+  if (piece == "kickstand") kick_placed(phi);
+  if (piece == "knob_tilt") knob_t();
+  if (piece == "knob_kick") knob_k();
+  if (piece == "nut_kick") nut_k();
+  if (piece == "monitor") {   // one smooth piece: the top 90 mm of a 400 mm wide monitor, on its curve
+    a = monitor_r > 0 ? 2 * asin(200 / monitor_r) : 0;
+    if (monitor_r > 0) translate([0, monitor_r, 0]) rotate([0, 0, -90 - a / 2]) rotate_extrude(angle = a, $fn = 2000)
+      polygon([[monitor_r, 0], [monitor_r, -90], [monitor_r + monitor_t + 90 * tan(back_slope), -90], [monitor_r + monitor_t, 0]]);
+    else translate([-200, -monitor_t, -90]) cube([400, monitor_t, 90]);
+  }
+  pod_placed(0) {
+    if (piece == "case") case_body();
+    if (piece == "cover") cover();
+    if (piece == "pin") pin_t();
+    if (piece == "nut_tilt") nut_t();
+    if (piece == "plunger") plunger();
+    if (piece == "ir_leds") led_ghost();
+    if (piece == "cable") cable_ghost();
+    if (piece == "green_led") translate([ind_x, ledb_f + 0.01, cz_o]) rotate([-90, 0, 0]) {
+      cylinder(d = ind_flange, h = 1, $fn = 32);
+      cylinder(d = 3.0, h = 1 + 2.8, $fn = 32);
+      translate([0, 0, 3.8]) sphere(d = 3.0, $fn = 32);
+    }
+    // Q1 and Q3 (BCX56, SOT-89) on the LED board's back: KiCad doesn't mesh their 3D model. KiCad board
+    // positions (X, Y) from led-board.kicad_pcb; scad x = -X, z = axis - Y.
+    if (piece == "sot89") for (q = [[18.85, -4.3], [-19.9, 4.25]]) translate([-q[0], ledb_b, cz_o - q[1]]) {
+      translate([-2.25, -1.5, -1.25]) cube([4.5, 1.5, 2.5]);
+      for (dx = [-1.5, 0, 1.5]) translate([dx - 0.25, -0.4, -2.0]) cube([0.5, 0.4, 0.8]);   // leads
+    }
+    if (piece == "switch") {   // SW1 on the LED board's top edge (KiCad has no 3D model for it)
+      translate([btn_x - sw_body[0] / 2, ledb_b - sw_body[1], ledb_top - 0.54 - sw_body[2]]) cube(sw_body);
+      translate([btn_x - 0.75, sw_y - 0.6, ledb_top - 0.55]) cube([1.5, 1.2, 0.55 + sw_act_proud]);
+    }
+    if (piece == "screws") for (c = COV) translate([c[0], y_back, c[1]]) rotate([-90, 0, 0]) difference() {
+      union() { cylinder(d1 = 4.2, d2 = 2, h = 1.1, $fn = 32); cylinder(d = 2, h = 8, $fn = 16); }
+      translate([-0.25, -1.5, -0.01]) cube([0.5, 3, 0.6]);   // slot
+    }
+    // the camera board, as a ghost: PCB, lens holders, lens barrels and rings, glass, USB-C socket, joints
+    if (piece == "cam_pcb") translate([-board_w / 2, y_board_b, cz_o - board_h / 2]) cube([board_w, board_t, board_h]);
+    if (piece == "cam_holders") for (x = LENS_X)
+      translate([x - holder_w / 2, y_board_f, cz_o - holder_w / 2]) cube([holder_w, holder_h - 0.01, holder_w]);
+    if (piece == "lenses") for (x = LENS_X) translate([x, y_board_f + holder_h - 0.5, cz_o]) rotate([-90, 0, 0]) difference() {
+      union() {
+        cylinder(d = barrel_d, h = lens_len - holder_h + 0.5 - ring_len);
+        translate([0, 0, lens_len - holder_h + 0.5 - ring_len]) cylinder(d = ring_d, h = ring_len, $fn = 96);
+      }
+      for (i = [0:29]) rotate(i * 12) translate([ring_d / 2, 0, lens_len - holder_h + 0.5 - ring_len + 1]) cylinder(d = 1, h = ring_len - 2, $fn = 8);
+      translate([0, 0, lens_len - holder_h + 0.5 - 1.5]) cylinder(d = ring_d - 5, h = 2, $fn = 64);
+    }
+    if (piece == "lens_glass") for (x = LENS_X) translate([x, y_lens - 1.4, cz_o]) rotate([-90, 0, 0])
+      scale([1, 1, 0.35]) sphere(d = ring_d - 5.2, $fn = 64);
+    if (piece == "usb_socket") translate([usb_x - 4.47, y_board_f, cz_bb]) cube([8.94, sock_h, 7.35]);
+    if (piece == "cam_joints") for (i = [-1.5:1:1.5]) translate([usb_x + i * 2.54, y_board_b + 0.01, cz_bb + pads_z])
+      rotate([90, 0, 0]) cylinder(d = 1.6, h = 1.5, $fn = 12);
+  }
 }

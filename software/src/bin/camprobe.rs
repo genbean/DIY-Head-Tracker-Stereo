@@ -19,7 +19,8 @@ struct Args {
 }
 
 fn parse_args() -> Args {
-    let mut a = Args { device: None, seconds: 3.0, out: PathBuf::from("reports"), all_modes: false };
+    let reports = stereo_headtracker::settings::resource_dir().join("../docs/reports");
+    let mut a = Args { device: None, seconds: 3.0, out: reports, all_modes: false };
     let mut it = std::env::args().skip(1);
     while let Some(s) = it.next() {
         match s.as_str() {

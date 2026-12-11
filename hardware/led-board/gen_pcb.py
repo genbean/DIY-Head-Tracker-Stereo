@@ -1,7 +1,7 @@
 """Build led-board.kicad_pcb from board.py, from nothing, with KiCad 9's pcbnew API.
 
-Run with KiCad's own Python:
-    "%LOCALAPPDATA%/Programs/KiCad/9.0/bin/python.exe" hardware/led-board/gen_pcb.py [dump.json]
+Run with KiCad's own Python (build.sh does):
+    "<KiCad 9>/bin/python.exe" hardware/led-board/gen_pcb.py [dump.json]
 
 Every pad is checked against board.pad_at(), so the tracks in board.TRACKS (which end on those
 positions) can't drift from the footprints. With a path argument it also writes a JSON dump of pads,
@@ -16,11 +16,12 @@ import pcbnew
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import board as B  # noqa: E402
+from kicad_dir import kicad_share  # noqa: E402
 
 PCB = HERE / "led-board.kicad_pcb"
 FP_LIB = pathlib.Path(pcbnew.__file__).resolve().parents[3] / "share" / "kicad" / "footprints"
 if not FP_LIB.is_dir():
-    FP_LIB = pathlib.Path("%LOCALAPPDATA%/Programs/KiCad/9.0/share/kicad/footprints")
+    FP_LIB = (kicad_share() or pathlib.Path("KiCad-not-found")) / "footprints"
 
 MM = pcbnew.FromMM
 LAYER = {"F.Cu": pcbnew.F_Cu, "B.Cu": pcbnew.B_Cu}

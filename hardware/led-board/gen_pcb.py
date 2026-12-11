@@ -321,7 +321,15 @@ def add_gnd_pours(brd, nets):
         for x, y in ((-w, -h), (w, -h), (w, h), (-w, h)):
             ol.Append(MM(x), MM(y))
         brd.Add(z)
+
+
+def fill_zones():
+    """Fill the pours on the saved board, reloaded with its project and rules: a board built in memory has
+    no DRC rules loaded, so its fill ignores the copper-to-edge clearance and differs from KiCad's own."""
+    brd = pcbnew.LoadBoard(str(PCB))
+    brd.BuildConnectivity()
     pcbnew.ZONE_FILLER(brd).Fill(brd.Zones())
+    pcbnew.SaveBoard(str(PCB), brd)
 
 
 def add_text(brd, text, x, y, back=True, size=0.8, rot=0):
@@ -380,6 +388,7 @@ def main():
     write_rules()
     pcbnew.SaveBoard(str(PCB), brd)
     set_project_severities()
+    fill_zones()
     print(f"wrote {PCB.relative_to(HERE.parents[1])}")
     if len(sys.argv) > 1:
         dump(brd, sys.argv[1])

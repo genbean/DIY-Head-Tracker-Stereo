@@ -436,4 +436,7 @@ VIAS: list[tuple[str, float, float]] = [
     ("GND", -4.4, -0.9), ("GND", 0.0, -3.4), ("GND", 0.9, 3.9), ("GND", 14.9, -7.35), ("GND", 12.3, -3.0),
     ("GND", -11.95, 7.35), ("GND", -9.7, 2.75),
     ("CAM_5V", 2.3, 2.45), ("GND", 7.0, 3.25),      # U3's, onto the front's camera rail and GND pour
+    # the latch capacitors' patches of back pour (C3, C4 and C6's, and C5's), which the VBUS and BTN
+    # tracks fence off: down to the front pour, above where VBUS and BTN cross it
+    ("GND", -19.3, -5.5), ("GND", -11.15, -6.9),
 ]

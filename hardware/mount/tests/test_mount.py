@@ -105,6 +105,69 @@ def test_parts_render(part):
     assert re.search(r"Volumes:\s+2\s", out) and "ERROR" not in out and "WARNING" not in out, out[-2000:]
 
 
+def _plate():
+    """mount.3mf's build: [(object name, mesh name, (x0, y0, x1, y1) footprint, lowest z)]."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+    ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+    with zipfile.ZipFile(SCAD.parent / "mount.3mf") as z:
+        root = ET.fromstring(z.read("3D/3dmodel.model"))
+    objs = {o.get("id"): o for o in root.iterfind("m:resources/m:object", ns)}
+    out = []
+    for item in root.iterfind("m:build/m:item", ns):
+        obj = objs[item.get("objectid")]
+        mesh = objs[obj.find("m:components/m:component", ns).get("objectid")]
+        t = [float(v) for v in item.get("transform").split()]
+        pts = [(float(v.get("x")), float(v.get("y")), float(v.get("z")))
+               for v in mesh.iterfind("m:mesh/m:vertices/m:vertex", ns)]
+        xs = [x * t[0] + y * t[3] + z * t[6] + t[9] for x, y, z in pts]
+        ys = [x * t[1] + y * t[4] + z * t[7] + t[10] for x, y, z in pts]
+        zs = [x * t[2] + y * t[5] + z * t[8] + t[11] for x, y, z in pts]
+        out.append((obj.get("name"), mesh.get("name").removesuffix(" mesh"),
+                    (min(xs), min(ys), max(xs), max(ys)), min(zs)))
+    return out
+
+
+def test_plate_3mf():
+    """mount.3mf holds every printed part, as many as the build needs, flat on a 220 mm bed and spaced
+    apart: 6 mm between parts, 8 mm from a part that prints with supports, 10 mm between two of those."""
+    import sys
+    sys.path.insert(0, str(SCAD.parent))
+    import make_3mf as M
+    plate = _plate()
+    counts = {}
+    for _, mesh, _, _ in plate:
+        counts[mesh] = counts.get(mesh, 0) + 1
+    assert counts == dict(M.PARTS)
+    for name, mesh, (x0, y0, x1, y1), zmin in plate:
+        assert abs(zmin) < 1e-3 and M.MARGIN - 1e-3 <= min(x0, y0) and max(x1, y1) <= 220 - M.MARGIN + 1e-3, name
+    pad = lambda mesh: M.PAD_SUPPORTED if mesh in M.SUPPORTED else M.PAD
+    for i, (na, ma, a, _) in enumerate(plate):
+        for nb, mb, b, _ in plate[i + 1:]:
+            gap = max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3])
+            assert gap >= pad(ma) + pad(mb) - 1e-3, (na, nb, gap)
+
+
+def test_plate_3mf_up_to_date():
+    """The 3MF's meshes are the current STLs (rerun make_3mf.py after build.sh)."""
+    import sys
+    import xml.etree.ElementTree as ET
+    import zipfile
+    sys.path.insert(0, str(SCAD.parent))
+    import make_3mf as M
+    ns = {"m": "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"}
+    with zipfile.ZipFile(SCAD.parent / "mount.3mf") as z:
+        root = ET.fromstring(z.read("3D/3dmodel.model"))
+    for o in root.iterfind("m:resources/m:object", ns):
+        if o.find("m:mesh", ns) is None:
+            continue
+        m = M.Mesh(o.get("name").removesuffix(" mesh"))
+        got = sorted((float(v.get("x")), float(v.get("y")), float(v.get("z")))
+                     for v in o.iterfind("m:mesh/m:vertices/m:vertex", ns))
+        assert got == sorted(m.vertices), m.name
+        assert len(o.findall("m:mesh/m:triangles/m:triangle", ns)) == len(m.triangles), m.name
+
+
 @pytest.mark.parametrize("which,angle", [
     ("knob_tilt", 0),     # knob vs yoke, pod, its nut, the pin and the camera board
     ("knob_kick", 0),     # knob vs frame, its nut and the kickstand

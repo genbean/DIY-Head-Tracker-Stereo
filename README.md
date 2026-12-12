@@ -46,7 +46,7 @@ The tracker has been tested end to end on synthetic stereo data:
 - 0.06° jitter when still;
 - about 6 ms from frame to game.
 
-It has **not yet been tested with the real camera or in a real game.**
+The real SVPRO camera has been tested for capture, decode, camera controls and lens geometry: 2560x800 at 115–119 fps, with 2 ms MJPG decode. See the [real camera report](docs/reports/real_camera_test.md). Face tracking with the real camera and use in a real game are **not tested yet**.
 
 ## Physical construction
 

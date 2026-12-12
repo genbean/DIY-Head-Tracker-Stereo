@@ -158,16 +158,22 @@ Settings, calibration and the log are kept in `%APPDATA%\StereoHeadTracker`.
 | `game_client_test --self [game id]` | Acts as a game: loads the DLLs via the registry, registers as a TrackIR game (default 1006, DCS, encrypted), decrypts, checks checksum and values for both protocols |
 | `game_client_test [game id] [--secs=N]` | The same against a running Stereo Head Tracker |
 | `game_client_test --self --update-list` | Fetches and accepts opentrack's game list, then acts as an encrypted game that only that list knows |
-| `pose_check FRAMES_DIR CAL.json [--truth csv]` | Offline pose check on recorded frame pairs |
-| `landmark_test` | Runs the landmark stage on recorded or synthetic frames; writes a report under `docs/reports/landmark_test` |
-| `camprobe` | Lists the cameras' Media Foundation modes into `docs/reports/camera_modes.md`, then records a few seconds of frames from the stereo camera |
+| `pose_check FRAMES_DIR (CAL.json \| --nominal) [--truth csv] [--quiet]` | Offline pose check on recorded frame pairs. `--nominal` uses the uncalibrated rig plus the measured lens offset, as the app does |
+| `landmark_test` | Runs the landmark stage on recorded, synthetic or live (`--camera --save-frames`) frames; writes a report under `docs/reports/landmark_test` |
+| `camprobe` | Lists the cameras' modes and controls into `docs/reports/camera_modes.md`. Then it benchmarks the stereo modes (fps, frame intervals, decode) and checks lens order and vertical offset. `--sweep` adds an exposure table; `--record N --record-dir DIR` saves N frame pairs |
 | `make_boards OUT_DIR` | Writes the printable A4 and Letter PDFs and a 300 dpi PNG checkerboard |
 
 The GUI can replay a folder of `left_*.png` / `right_*.png` pairs: Settings > Camera > Source.
 
 ## Status
 
-Tested only on synthetic data (see the e2e report):
+Real SVPRO camera ([real camera report](../docs/reports/real_camera_test.md)):
+- MJPG 2560x800 picked automatically, 115–119 fps delivered (in pairs every 16 ms), decode 2 ms.
+- Auto exposure is the default. Exposure −3 is the longest manual value that keeps 120 fps.
+- The right lens sits 32 px lower than the left. Before calibration the app measures this and allows for it.
+- Face tracking and calibration with the real camera are not tested yet.
+
+On synthetic data (see the e2e report):
 - Calibration: 0.115 px RMS; baseline within 0.03 mm.
 - Tracking a turning 3D face:
   - Yaw RMS error about 0.7–0.9°; yaw sign correct on every frame.

@@ -1,0 +1,107 @@
+# Real camera test (SVPRO dual OV9281)
+
+This is the first run of the PC app against the real camera: an SVPRO "3D Global Shutter Camera", USB `vid_32e4 pid_9282`, plugged straight into the PC (not yet through the LED board).
+
+Nobody sat in front of the camera, so this covers capture, decode, camera controls, lens geometry and the app's start-up path. It does not cover face tracking accuracy. The steps that need a person or the printed board are listed at the end.
+
+All numbers come from `camprobe` ([camera_modes.md](camera_modes.md)), the GUI started with the live camera (`STEREO_HT_SHOTS`, scratch `STEREO_HT_DATA`, game output off), `landmark_test`, and `pose_check` on the synthetic face sequence.
+
+## What the camera does
+
+| | Measured |
+|---|---|
+| Devices | One device, 73 modes. Every MJPG mode is also offered as NV12 (decoded by the Windows frame server). YUY2 runs only up to 25 fps. |
+| Full sensor | 2560x800 side by side, 1280x800 per lens. **2560x720 is a centre crop of it, not a scaled copy.** |
+| Delivered rate | 115–119 fps in every "120 fps" mode. The "210 fps" 640x240 mode also gives only 117 fps. |
+| Frame timing | Frames arrive **in pairs**: timestamp interval p5 ≈ 0 ms, p50 16.0 ms. Arrival interval p5 1–2 ms, p50 13–15 ms. No byte-identical repeats, so these are 2 real frames every 16 ms. Lower-rate modes are quantised to 16 ms too. `timeBeginPeriod(1)` made no difference. |
+| Driver timestamps | No `DeviceReferenceSystemTime`, so driver→app latency can't be measured. |
+| Decode, 2560x800 to luma | MJPG 2.0–2.2 ms mean (p99 2.7–2.9 ms). NV12 0.08 ms. |
+| Controls | Exposure −13…0, default −6, auto-capable. Gain 0–255, default 100, manual only. Brightness, Contrast, Gamma and Sharpness are also exposed. |
+| Controls persist | **The camera keeps a manual exposure after the program that set it closes**, so the next program inherits it. |
+
+### Exposure (MJPG 2560x800, gain 100, room light, no IR)
+
+| exposure | fps | mean luma L / R |
+|---|---|---|
+| −13 … −5 | 118 | 14–16 (black level ≈ 16) |
+| −4 | 118 | 17 / 16 |
+| −3 | 118 | 18 / 17 |
+| −2 | 97 | 21 / 19 |
+| −1 | 49 | 27 / 24 |
+| 0 | 30 | 34 / 31 |
+| auto | 115–116 | 45–59 |
+
+−3 is the longest manual exposure that keeps 120 fps. Auto exposure stays near 116 fps and is much brighter than any manual setting that keeps the frame rate, so **auto is the right default**.
+
+### Lens geometry
+
+Matching textured points between the two halves (new `align::lens_offset`, 13–20 points per pair, about 40 ms):
+- Disparity x_left − x_right is +34 to +43 px, and 100 % of the matches are positive. **The left half is the left lens**, so no swap is needed.
+- **The right image sits +31.6 to +32.0 px lower than the left** in every run, at room depth. The two sensors are mounted out of line.
+
+The uncalibrated (nominal) rig assumes level lenses, so it couldn't triangulate at all with this camera. At 60 cm a 32 px row error makes the left and right rays miss each other by about 20 mm, against the 8 mm limit Recenter uses. Proper calibration fixes this, but the app should work before the board is printed.
+
+## Fixes
+
+| Problem found | Fix | Test |
+|---|---|---|
+| The app picked **MJPG 2560x720 @120**, a crop that loses 80 rows. `choose_mode`'s tie-break preferred width only. | Tie-break on pixel count, then MJPG. It now picks **MJPG 2560x800 @120**. The same bug in `landmark_test --camera` now uses `choose_mode`. | `source::tests::picks_full_sensor_mjpg_120_on_svpro` (the camera's real mode list), `more_rows_win_regardless_of_mode_order` |
+| Exposure/gain left on auto were never written, so the app inherited whatever the last program left (e.g. a black −9 from a test). Unticking Manual didn't put auto back. | `source::startup_control`: at every start, and when Manual is unticked, set auto (or the default for gain, which has no auto). Settings text explains it and gives the exposure/fps table. `camprobe` restores the controls on exit. | `startup_controls_restore_auto_or_default`, `startup_controls_apply_saved_manual_values` |
+| The nominal rig couldn't track at all with the 32 px vertical lens offset. | The pipeline measures the lens offset from live frames (every 2 s, up to 15 tries, needs ≥ 12 matches all one sign) while no calibration fits. It shifts the nominal right lens's `cy` by it, and the status line says so. If the halves look swapped it says to tick Swap left / right. | `align::tests::lens_offset_finds_disparity_and_vertical_offset`, `calib::tests::nominal_rig_with_vertical_offset_triangulates_misaligned_lenses` |
+| Paired frame delivery made the One-Euro filter's dt alternate between ~0 and ~16 ms, so it smoothed less when still. | dt is now frames elapsed (from the sequence number) × the measured frame period, not the arrival gap. | `pipeline::tests::filter_dt_counts_frames_not_arrival_gaps`, `paired_delivery_is_smoothed_like_steady_delivery` |
+
+Effect of the last fix, in a simulation of the app's filter on a noisy pose:
+
+| | turning, RMS error | still, RMS jitter |
+|---|---|---|
+| steady 120 fps | 1.076 | 0.0057 |
+| paired, dt from arrival (before) | 1.138 | 0.0075 (+32 %) |
+| paired, dt from frame count (after) | 1.076 | 0.0057 |
+
+### Nominal rig with a misaligned camera (synthetic face, 180 frames)
+
+`pose_check --nominal`, right images shifted 32 px down to copy the real camera:
+
+| rig | frames tracked | reprojection rms | yaw RMS error | pitch RMS error |
+|---|---|---|---|---|
+| nominal, no lens correction | 0 (5 failed Recenters) | | | |
+| nominal + measured offset | 145 / 145 | 0.88 px | 1.08° | 1.12° |
+| nominal, lenses not shifted | 145 / 145 | 0.88 px | 1.09° | 1.13° |
+| true calibration | 145 / 145 | 0.86 px | 0.92° | 1.26° |
+
+With the offset allowed for, the nominal rig is as good as it is on a perfect camera.
+
+The end-to-end synthetic test still passes after the changes ([e2e_synthetic.md](e2e_synthetic.md)): calibration 0.115 px, yaw 0.75° RMS, still jitter 0.056°, landmarks 10.8 ms, frame to UDP 11.7 ms.
+
+## The app with the live camera
+
+- Starts the camera in MJPG 2560x800 @120 and shows 115 fps.
+- Measured the lens offset on its third try. The status line reads "Measured lens offset: right image +32 px vertically (allowed for)".
+- With no face in view the processed rate is **19 fps**. The face detector then takes about 52 ms because it searches 19 tiles in each view. This is by design: it drops to the landmark tracker's rate once a face is found. It does show the processed rate falls while searching.
+- The exposure slider reads 0 while on auto.
+- On exit the log sometimes shows `landmarks: onnxruntime::TensorTypeBase::GetElementType is not implemented`. This is a shutdown race in the landmark thread and is harmless.
+
+`landmark_test --camera` on 240 frames of the ceiling (DirectML): no face was accepted. In a few frames the landmarker latched onto a dark round object in the right view only. Tracking needs a face in both views, so this is harmless. The right lens's view has a bright patch along its right edge, which looks like something close to the lens (the mount or a cable).
+
+## What still needs you
+
+Run these from `software\` (release builds) in this order. Each takes a few minutes.
+
+1. **Real landmark and pose noise.** Sit 60–70 cm from the camera, facing it, and keep your head still:
+   ```
+   cargo run --release --bin landmark_test -- --camera --frames 240 --save-frames --provider dml --label real_still
+   ```
+   Then run the pose check on the saved frames, uncalibrated for now:
+   ```
+   cargo run --release --bin pose_check -- ..\docs\reports\landmark_test\real_still\frames --nominal --quiet
+   ```
+   Then in the GUI press Recenter, open the Jitter test and sit still for it.
+2. **Calibration.** Print the board (`cargo run --release --bin make_boards -- boards`, A4 or Letter at 100 %), tape it to something flat, and follow the Calibration tab's wizard. Afterwards repeat the pose check with the saved calibration file in place of `--nominal`.
+3. **Sensor sync.** Wave a hand quickly across both lenses and record it (`camprobe --record 120 --record-dir <dir>`). The hand should be at the same height in each left/right pair. If the two lenses expose at different times, fast head turns will triangulate badly.
+4. **IR.** These tests used room light. In the dark the camera needs the LED board's 850 nm LEDs, and the exposure and fps table above will change.
+
+## Tool changes
+
+- `camprobe`: `--only`, `--exposure`, `--gain`, `--sweep` (exposure table), `--record N --record-dir DIR` (left_/right_ PNG pairs). It also reports the app's mode pick, interval percentiles (timestamp and arrival), repeated frames and lens order.
+- `pose_check`: `--nominal` (the app's uncalibrated rig plus the measured lens offset; `--no-lens` turns the offset off), `--shift-right-dy N`, `--quiet`. It also applies the app's 8 px rms gate, counts lost frames and failed Recenters, and has the `--truth` yaw sign fixed.
+- `camprobe`'s sample frames go to `docs/reports/frames/` and recordings to `docs/reports/recording/`. Both are now gitignored, because they show whatever the camera sees.

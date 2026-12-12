@@ -3,7 +3,7 @@
 //! talks to it through `Cmd` messages and reads `Shared`. Tracking keeps running when the
 //! window is minimised.
 
-use crate::align::Patch;
+use crate::align::{lens_offset, LensOffset, Patch};
 use crate::calib::{self, BoardSpec, Corners, DistModel, StereoCalibration};
 use crate::capture::{CameraControl, GrayImage};
 use crate::face::{regions, FaceTracker, Provider};
@@ -226,6 +226,22 @@ fn half(img: &GrayImage) -> GrayImage {
     out
 }
 
+/// Time step for the smoothing filter: frames since the last processed one × the source's
+/// frame period. Arrival times are no good here: the SVPRO camera produces frames evenly at
+/// ~116 fps but delivers them in pairs, ~0.01 ms apart, every 16 ms.
+fn filter_dt(last_seq: Option<u64>, seq: u64, period_s: f64) -> f64 {
+    let frames = match last_seq {
+        Some(l) if seq > l => seq - l,
+        _ => 1,
+    };
+    frames as f64 * period_s
+}
+
+/// A calibration file can be used at this lens image size (same size, or the same aspect ratio scaled).
+fn calibration_fits(c: &StereoCalibration, w: u32, h: u32) -> bool {
+    (c.width, c.height) == (w, h) || (c.width as f64 / c.height as f64 - w as f64 / h as f64).abs() < 0.01
+}
+
 fn ema(old: f64, new: f64) -> f64 {
     if old == 0.0 {
         new
@@ -266,7 +282,8 @@ struct Worker {
     filters: [OneEuro; 6],
     last_out: [f64; 6],
     last_raw: [f64; 6],
-    last_time: Option<Instant>,
+    /// Sequence number of the last frame tracked (the filter's time step counts frames).
+    last_seq: Option<u64>,
     udp: Option<UdpOut>,
     game: Option<GameOutput>,
     /// (enabled, protocol) the game output was built for
@@ -284,6 +301,11 @@ struct Worker {
     fps_window: (Instant, u32),
     /// When to try the camera again after it failed (unplugged, busy...).
     retry_at: Option<Instant>,
+    /// Lens alignment measured from the live image (for the uncalibrated rig), with the image size.
+    lens: Option<((u32, u32), LensOffset)>,
+    /// Attempts so far and when to try next (a dark or flat scene may give too few matches).
+    lens_tries: u32,
+    lens_next: Instant,
 }
 
 impl Worker {
@@ -317,7 +339,7 @@ impl Worker {
             filters: Default::default(),
             last_out: [0.0; 6],
             last_raw: [0.0; 6],
-            last_time: None,
+            last_seq: None,
             udp: None,
             game: None,
             game_cfg: None,
@@ -332,6 +354,9 @@ impl Worker {
             calib_rx: None,
             fps_window: (Instant::now(), 0),
             retry_at: None,
+            lens: None,
+            lens_tries: 0,
+            lens_next: Instant::now(),
         }
     }
 
@@ -553,6 +578,12 @@ impl Worker {
     fn start_source(&mut self) {
         self.retry_at = None;
         self.source = None;
+        // the lens order may have changed: measure the alignment again
+        self.lens = None;
+        self.lens_tries = 0;
+        if self.calib.as_ref().is_some_and(|c| c.nominal) {
+            self.calib = None;
+        }
         self.set_phase(Phase::Starting);
         self.source = Some(Source::start(&self.settings));
     }
@@ -563,16 +594,54 @@ impl Worker {
         log("recenter started");
     }
 
+    /// Without a usable calibration file, measure how the lenses line up from the live image
+    /// (about 40 ms, once; retried every 2 s for a while if the scene has too little texture),
+    /// so the nominal rig allows for the vertical offset and a swapped lens order is noticed.
+    fn measure_lenses(&mut self, f: &StereoFrame) {
+        let size = (f.left.width, f.left.height);
+        let file_fits = self.calib_file.as_ref().is_some_and(|c| calibration_fits(c, size.0, size.1));
+        if file_fits || self.lens.is_some_and(|(s, _)| s == size) || self.lens_tries >= 15 || Instant::now() < self.lens_next {
+            return;
+        }
+        self.lens_tries += 1;
+        self.lens_next = Instant::now() + Duration::from_secs(2);
+        let t = Instant::now();
+        let o = lens_offset(&f.left, &f.right);
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        match o {
+            Some(o) if o.matches >= 12 && (o.positive > 0.8 || o.positive < 0.2) => {
+                log(format!(
+                    "lens alignment: disparity {:+.1} px ({:.0} % positive), right image {:+.1} px vertically, {} points, {ms:.0} ms",
+                    o.disparity,
+                    o.positive * 100.0,
+                    o.dy,
+                    o.matches
+                ));
+                self.lens = Some((size, o));
+                self.calib = None;
+            }
+            _ => log(format!("lens alignment: not enough texture to measure yet (try {}, {ms:.0} ms)", self.lens_tries)),
+        }
+    }
+
     /// Calibration matching the current image size (file if it fits, otherwise the nominal one).
     fn ensure_calibration(&mut self, w: u32, h: u32) {
         if self.calib.is_some() && self.image_size == (w, h) {
             return;
         }
         self.image_size = (w, h);
-        let nominal = || StereoCalibration::nominal(w, h, self.settings.nominal_hfov_deg, self.settings.nominal_baseline_mm);
+        let lens = self.lens.filter(|(s, _)| *s == (w, h)).map(|(_, o)| o);
+        let nominal = || {
+            let c = StereoCalibration::nominal(w, h, self.settings.nominal_hfov_deg, self.settings.nominal_baseline_mm);
+            // a swapped lens order can't be fixed by an offset; the summary says what to do instead
+            match lens {
+                Some(o) if o.positive > 0.5 => c.with_vertical_offset(o.dy as f64),
+                _ => c,
+            }
+        };
         let (c, note) = match &self.calib_file {
             Some(f) if (f.width, f.height) == (w, h) => (f.clone(), None),
-            Some(f) if (f.width as f64 / f.height as f64 - w as f64 / h as f64).abs() < 0.01 => (f.scaled(w, h), None),
+            Some(f) if calibration_fits(f, w, h) => (f.scaled(w, h), None),
             Some(f) => (
                 nominal(),
                 Some(format!("calibration was made at {}x{}, camera now gives {w}x{h}: using nominal values", f.width, f.height)),
@@ -580,12 +649,22 @@ impl Worker {
             None => (nominal(), None),
         };
         let summary = if c.nominal {
-            note.unwrap_or_else(|| {
+            let mut s = note.unwrap_or_else(|| {
                 format!(
                     "Not calibrated: assuming {:.0}° field of view and {:.0} mm baseline. Run the calibration for accurate tracking.",
                     self.settings.nominal_hfov_deg, self.settings.nominal_baseline_mm
                 )
-            })
+            });
+            match lens {
+                Some(o) if o.positive < 0.5 => s.push_str(
+                    " The left and right halves look swapped: tick Settings > Camera > Swap left / right.",
+                ),
+                Some(o) if o.dy.abs() >= 1.0 => {
+                    s.push_str(&format!(" Measured lens offset: right image {:+.0} px vertically (allowed for).", o.dy))
+                }
+                _ => {}
+            }
+            s
         } else {
             format!(
                 "Calibrated: {} board poses, RMS {:.2} px, baseline {:.1} mm, focal {:.0} px",
@@ -617,6 +696,7 @@ impl Worker {
             self.set_phase(Phase::Running);
         }
         let (w, h) = (f.left.width, f.left.height);
+        self.measure_lenses(&f);
         self.ensure_calibration(w, h);
         let (dl, dr) = (Arc::new(half(&f.left)), Arc::new(half(&f.right)));
         match self.mode {
@@ -765,9 +845,8 @@ impl Worker {
         }
 
         // output
-        let now = f.arrived;
-        let dt = self.last_time.map(|t| (now - t).as_secs_f64()).unwrap_or(1.0 / 60.0);
-        self.last_time = Some(now);
+        let dt = filter_dt(self.last_seq, f.seq, f.period_s);
+        self.last_seq = Some(f.seq);
         let mut raw = None;
         if let (Some((pose, rms, inl, _)), Some(m)) = (&solved, &self.model) {
             self.last_pose = Some(*pose);
@@ -997,6 +1076,53 @@ impl Worker {
                 self.sh().calib.message = format!("Saved to {}", settings::calibration_path().display());
             }
             Err(e) => self.sh().calib.message = format!("Saving failed: {e:#}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::filter::OneEuroParams;
+
+    #[test]
+    fn filter_dt_counts_frames_not_arrival_gaps() {
+        // first frame: one frame period
+        assert!((filter_dt(None, 1, 1.0 / 120.0) - 1.0 / 120.0).abs() < 1e-12);
+        // next frame, and three frames later (two replaced in the slot while we were busy)
+        assert!((filter_dt(Some(10), 11, 1.0 / 116.0) - 1.0 / 116.0).abs() < 1e-12);
+        assert!((filter_dt(Some(10), 13, 1.0 / 116.0) - 3.0 / 116.0).abs() < 1e-12);
+        // a restarted source (sequence went back) counts as one frame
+        assert!((filter_dt(Some(500), 1, 0.01) - 0.01).abs() < 1e-12);
+    }
+
+    /// The SVPRO camera delivers its 120 fps in pairs, ~0.01 ms apart, every 16 ms. Timing the
+    /// filter by arrival makes it all but ignore every second frame; counting frames doesn't.
+    #[test]
+    fn paired_delivery_is_smoothed_like_steady_delivery() {
+        let p = Settings::default().filter_rot;
+        let noise = |i: u64| {
+            let s = (i + 1).wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.4
+        };
+        // a slow 0.5 Hz, 10° head turn plus landmark noise, sampled evenly at 120 fps
+        let turning = |i: u64| 10.0 * (std::f64::consts::TAU * 0.5 * i as f64 / 120.0).sin();
+        let still = |_: u64| 0.0;
+        let run = |truth: &dyn Fn(u64) -> f64, dts: &dyn Fn(u64) -> f64, p: &OneEuroParams| {
+            let mut f = OneEuro::default();
+            let errs: Vec<f64> = (0..1200).map(|i| f.filter(truth(i) + noise(i), dts(i), p) - truth(i)).collect();
+            (errs[240..].iter().map(|e| e * e).sum::<f64>() / 960.0).sqrt()
+        };
+        let steady_dt = |_| 1.0 / 120.0;
+        let arrival_dt = |i: u64| if i % 2 == 1 { 0.00001 } else { 2.0 / 120.0 };
+        let frames_dt = |i: u64| filter_dt(Some(i), i + 1, 1.0 / 120.0);
+        for (name, truth) in [("turning", &turning as &dyn Fn(u64) -> f64), ("still", &still)] {
+            let steady = run(truth, &steady_dt, &p);
+            let paired_arrival = run(truth, &arrival_dt, &p);
+            let by_frames = run(truth, &frames_dt, &p);
+            eprintln!("{name}: RMS error steady {steady:.4}, paired timed by arrival {paired_arrival:.4}, paired timed by frame count {by_frames:.4}");
+            assert!((by_frames - steady).abs() < 1e-9);
+            assert!(paired_arrival > steady * 1.05, "{name}: arrival timing should be measurably worse");
         }
     }
 }

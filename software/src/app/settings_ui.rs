@@ -9,7 +9,7 @@ use stereo_headtracker::game::GameProtocol;
 use stereo_headtracker::gamelist;
 use stereo_headtracker::pipeline::Cmd;
 use stereo_headtracker::settings::{self, binding_name, ModePref, Settings, SourceKind};
-use stereo_headtracker::source::SourceStatus;
+use stereo_headtracker::source::{startup_control, SourceStatus};
 use stereo_headtracker::update;
 
 /// Wide enough for two columns of cards.
@@ -96,7 +96,9 @@ fn camera(app: &mut App, ui: &mut egui::Ui, src: &SourceStatus) {
                         });
                         if changed || toggled {
                             *slot = manual.then_some(v);
-                            handle.tx.send(Cmd::SetControl(*c, v, !manual)).ok();
+                            // not manual = automatic, or the camera default if it has no automatic mode
+                            let (v, auto) = startup_control(r, *slot);
+                            handle.tx.send(Cmd::SetControl(*c, v, auto)).ok();
                         }
                     }
                 }
@@ -121,7 +123,7 @@ fn camera(app: &mut App, ui: &mut egui::Ui, src: &SourceStatus) {
         });
         if s.source == SourceKind::Camera && !src.controls.is_empty() {
             ui.add_space(4.0);
-            hint(ui, "Exposure and gain go straight to the camera and are restored at the next start. In a dark pit with IR lighting, use a short manual exposure (sharper when moving) and raise the gain only as needed.");
+            hint(ui, "Exposure and gain go straight to the camera and are restored at the next start; with Manual off the camera's automatic exposure is used. In a dark pit with IR lighting, use a short manual exposure (sharper when moving) and raise the gain only as needed. Too long an exposure lowers the frame rate shown at the top: on the SVPRO camera, exposure −3 is the longest that keeps 120 fps (−2 gives 97 fps, −1 49 fps, 0 30 fps).");
         }
     });
 }

@@ -24,6 +24,10 @@ pub struct StereoFrame {
     /// Time from the driver's capture stamp to arrival (ms), when the driver provides it.
     pub transport_ms: Option<f64>,
     pub decode_ms: f64,
+    /// Seconds between frames as the source produces them (measured camera rate once known,
+    /// else the mode's nominal rate). `seq` counts every frame, including ones replaced in the
+    /// slot before they were processed, so `Δseq × period_s` is the true time between two frames.
+    pub period_s: f64,
 }
 
 #[derive(Default)]
@@ -127,7 +131,9 @@ fn is_side_by_side(m: &VideoMode) -> bool {
 }
 
 /// Pick the camera mode: the saved preference if offered, else the side-by-side mode with the
-/// best frame rate (counting anything above 120 fps as 120), then the highest resolution.
+/// best frame rate (counting anything above 120 fps as 120), then the most pixels, then MJPG.
+/// Pixels, not width: the SVPRO camera offers 2560x720, a centre crop of its 2560x800 frame,
+/// at the same width and rate, and the crop loses 10 % of the vertical field of view.
 pub fn choose_mode(modes: &[VideoMode], pref: Option<&ModePref>) -> Option<VideoMode> {
     if let Some(p) = pref {
         if let Some(m) = modes.iter().find(|m| {
@@ -143,12 +149,21 @@ pub fn choose_mode(modes: &[VideoMode], pref: Option<&ModePref>) -> Option<Video
         .iter()
         .filter(|m| is_side_by_side(m))
         .filter(supported)
-        .max_by(|a, b| {
-            let ka = (a.fps().min(120.0).round() as i64, a.width, (a.format.to_string() == "MJPG") as u8);
-            let kb = (b.fps().min(120.0).round() as i64, b.width, (b.format.to_string() == "MJPG") as u8);
-            ka.cmp(&kb)
-        })
+        .max_by_key(|m| (m.fps().min(120.0).round() as i64, m.width as u64 * m.height as u64, (m.format.to_string() == "MJPG") as u8))
         .cloned()
+}
+
+/// What to set a camera control to when the camera starts: the saved manual value (clamped to
+/// the range), else the camera's automatic mode, else its default value.
+///
+/// The camera keeps control values between programs (the SVPRO camera stays at whatever
+/// exposure the last program set), so "not manual" has to be set explicitly, or the app
+/// would inherit a stale manual exposure. Returns (value, auto).
+pub fn startup_control(range: &ControlRange, saved: Option<i32>) -> (i32, bool) {
+    match saved {
+        Some(v) => (v.clamp(range.min, range.max), false),
+        None => (range.default, range.caps_flags & 1 != 0),
+    }
 }
 
 fn open_camera(settings: &Settings) -> Result<Camera> {
@@ -178,10 +193,10 @@ fn run_camera(settings: &Settings, slot: &FrameSlot, status: &Mutex<SourceStatus
     cam.set_mode(mode.index).context("selecting camera mode")?;
     log(format!("camera '{}' mode {mode}", cam.info.name));
     for (c, v) in [(CameraControl::Exposure, settings.exposure), (CameraControl::Gain, settings.gain)] {
-        if let Some(v) = v {
-            if let Err(e) = cam.set_control(c, v, false) {
-                log(format!("set {c:?}: {e:#}"));
-            }
+        let Some(range) = cam.control_range(c) else { continue };
+        let (value, auto) = startup_control(&range, v);
+        if let Err(e) = cam.set_control(c, value, auto) {
+            log(format!("set {c:?}: {e:#}"));
         }
     }
     {
@@ -195,6 +210,7 @@ fn run_camera(settings: &Settings, slot: &FrameSlot, status: &Mutex<SourceStatus
     let mut seq = 0u64;
     let mut win_start = Instant::now();
     let mut win_frames = 0u32;
+    let mut measured_fps = 0.0f64;
     while !stop.load(Ordering::SeqCst) {
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
@@ -222,7 +238,8 @@ fn run_camera(settings: &Settings, slot: &FrameSlot, status: &Mutex<SourceStatus
         let (left, right) = split_stereo(&full, StereoLayout::SideBySide, settings.swap_lr);
         let decode_ms = t0.elapsed().as_secs_f64() * 1e3;
         seq += 1;
-        let dropped = slot.put(StereoFrame { seq, left, right, arrived, transport_ms, decode_ms });
+        let period_s = 1.0 / if measured_fps > 1.0 { measured_fps } else { mode.fps().max(1.0) };
+        let dropped = slot.put(StereoFrame { seq, left, right, arrived, transport_ms, decode_ms, period_s });
         win_frames += 1;
         let mut st = status.lock().unwrap();
         st.frames = seq;
@@ -230,12 +247,88 @@ fn run_camera(settings: &Settings, slot: &FrameSlot, status: &Mutex<SourceStatus
         let el = win_start.elapsed().as_secs_f64();
         if el > 1.0 {
             st.fps = win_frames as f64 / el;
+            measured_fps = st.fps;
             win_start = Instant::now();
             win_frames = 0;
         }
     }
     let _ = system_time_100ns;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capture::FourCC;
+
+    /// The modes the SVPRO "3D Global Shutter Camera" (USB 32e4:9282) reports, in its order.
+    fn svpro_modes() -> Vec<VideoMode> {
+        let mut v = Vec::new();
+        let mut add = |f: FourCC, w: u32, h: u32, fps: &[u32]| {
+            for &r in fps {
+                v.push(VideoMode { index: v.len() as u32, format: f, width: w, height: h, fps_num: r, fps_den: 1 });
+            }
+        };
+        for (w, h, rates) in [
+            (2560, 800, &[120, 60, 25, 15, 10, 5][..]),
+            (2560, 720, &[120, 60, 25, 15, 10, 5][..]),
+            (1600, 600, &[120, 60, 15, 10, 5][..]),
+            (1280, 480, &[120, 60, 25, 15, 10, 5][..]),
+            (640, 240, &[210, 150, 120, 60, 25, 15, 10, 5][..]),
+        ] {
+            for &r in rates {
+                add(FourCC::NV12, w, h, &[r]);
+                add(FourCC::MJPG, w, h, &[r]);
+            }
+        }
+        add(FourCC::YUY2, 2560, 800, &[5]);
+        add(FourCC::YUY2, 2560, 720, &[5]);
+        add(FourCC::YUY2, 1280, 480, &[15, 10, 5]);
+        v
+    }
+
+    #[test]
+    fn picks_full_sensor_mjpg_120_on_svpro() {
+        // 2560x720 is a centre crop of the 1280x800 sensors: same width and rate, fewer rows.
+        let m = choose_mode(&svpro_modes(), None).unwrap();
+        assert_eq!((m.format, m.width, m.height, m.fps() as u32), (FourCC::MJPG, 2560, 800, 120));
+    }
+
+    #[test]
+    fn more_rows_win_regardless_of_mode_order() {
+        let mut modes = svpro_modes();
+        modes.reverse();
+        let m = choose_mode(&modes, None).unwrap();
+        assert_eq!((m.format, m.width, m.height), (FourCC::MJPG, 2560, 800));
+    }
+
+    // Ranges as the SVPRO camera reports them.
+    const EXPOSURE: ControlRange =
+        ControlRange { min: -13, max: 0, step: 1, default: -6, current: -9, caps_flags: 3, current_flags: 2 };
+    const GAIN: ControlRange =
+        ControlRange { min: 0, max: 255, step: 1, default: 100, current: 180, caps_flags: 2, current_flags: 2 };
+
+    #[test]
+    fn startup_controls_restore_auto_or_default() {
+        // a stale manual exposure left by another program goes back to automatic
+        assert_eq!(startup_control(&EXPOSURE, None), (-6, true));
+        // gain has no automatic mode: back to the camera default
+        assert_eq!(startup_control(&GAIN, None), (100, false));
+    }
+
+    #[test]
+    fn startup_controls_apply_saved_manual_values() {
+        assert_eq!(startup_control(&EXPOSURE, Some(-3)), (-3, false));
+        assert_eq!(startup_control(&GAIN, Some(300)), (255, false));
+        assert_eq!(startup_control(&EXPOSURE, Some(-20)), (-13, false));
+    }
+
+    #[test]
+    fn saved_preference_wins() {
+        let pref = ModePref { format: "NV12".into(), width: 1280, height: 480, fps: 60.0 };
+        let m = choose_mode(&svpro_modes(), Some(&pref)).unwrap();
+        assert_eq!((m.format, m.width, m.height, m.fps() as u32), (FourCC::NV12, 1280, 480, 60));
+    }
 }
 
 /// Saved frame pairs in a folder, sorted by name.
@@ -298,7 +391,15 @@ fn run_replay(settings: &Settings, slot: &FrameSlot, status: &Mutex<SourceStatus
             next = now;
         }
         seq += 1;
-        let dropped = slot.put(StereoFrame { seq, left, right, arrived: Instant::now(), transport_ms: None, decode_ms });
+        let dropped = slot.put(StereoFrame {
+            seq,
+            left,
+            right,
+            arrived: Instant::now(),
+            transport_ms: None,
+            decode_ms,
+            period_s: period.as_secs_f64(),
+        });
         win_frames += 1;
         let mut st = status.lock().unwrap();
         st.frames = seq;

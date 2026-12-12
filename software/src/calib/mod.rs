@@ -79,6 +79,15 @@ impl StereoCalibration {
         }
     }
 
+    /// The same rig with the right image shifted down by `dy` px (up if negative), as measured
+    /// by `align::lens_offset`. Real lenses are never perfectly level: the SVPRO camera's right
+    /// image sits about 32 px lower than the left, and a nominal rig without it cannot
+    /// triangulate anything (the rays miss each other by ~20 mm at 60 cm).
+    pub fn with_vertical_offset(mut self, dy: f64) -> StereoCalibration {
+        self.right.cy += dy;
+        self
+    }
+
     pub fn right_from_left(&self) -> Pose {
         Pose { r: Rotation3::from_scaled_axis(Vector3::from(self.rvec)), t: Vector3::from(self.tvec) }
     }
@@ -221,6 +230,24 @@ mod tests {
         assert!((res.left.cx - kl.cx).abs() < 3.0 && (res.left.cy - kl.cy).abs() < 3.0);
         assert!((res.right_from_left.t - rel.t).norm() < 1.0, "T {:?}", res.right_from_left.t);
         assert!(res.right_from_left.r.angle_to(&rel.r).to_degrees() < 0.15);
+    }
+
+    #[test]
+    fn nominal_rig_with_vertical_offset_triangulates_misaligned_lenses() {
+        use crate::pose::Rig;
+        let nominal = StereoCalibration::nominal(1280, 800, 70.0, 64.0);
+        // a face point 60 cm away, seen by a camera whose right image sits 31.7 px lower
+        let p = Vector3::new(30.0, -20.0, 600.0);
+        let (ul, vl) = nominal.left.project(&p).unwrap();
+        let (ur, vr) = nominal.right.project(&nominal.right_from_left().apply(&p)).unwrap();
+        let (pl, pr) = ([ul, vl], [ur, vr + 31.7]);
+
+        let (_, gap) = Rig::new(&nominal).triangulate(pl, pr).unwrap();
+        assert!(gap > 8.0, "without the offset the rays miss by {gap:.1} mm (the recenter limit is 8)");
+
+        let (q, gap) = Rig::new(&nominal.clone().with_vertical_offset(31.7)).triangulate(pl, pr).unwrap();
+        assert!(gap < 0.01, "gap {gap}");
+        assert!((q - p).norm() < 0.01, "{q:?}");
     }
 
     #[test]

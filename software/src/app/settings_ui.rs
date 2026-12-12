@@ -80,7 +80,9 @@ fn camera(app: &mut App, ui: &mut egui::Ui, src: &SourceStatus) {
                     });
                     row(ui, "Lens order", |ui| {
                         ui.checkbox(&mut s.swap_lr, "Swap left / right halves")
-                            .on_hover_text("Tick if calibration reports the lenses the wrong way round");
+                            .on_hover_text(
+                                "Set automatically: the app checks the lens order when the camera starts (before calibrating) and during calibration, and swaps the halves if needed",
+                            );
                     });
                     for (c, r) in &src.controls {
                         if !matches!(c, CameraControl::Exposure | CameraControl::Gain) {
@@ -427,7 +429,7 @@ pub fn help(ui: &mut egui::Ui) {
             for t in [
                 "Green dots should sit on your eye corners, nose and cheeks in both views. Red dots are rejected points.",
                 "\"LOST\" means the face wasn't found in one of the lenses: check lighting and that your whole face is in both views.",
-                "Large Pose RMS (several px) usually means the calibration doesn't match the camera: recalibrate, and check Swap left/right.",
+                "Large Pose RMS (several px) usually means the calibration doesn't match the camera: run the calibration again.",
                 "Use the Jitter test while holding still to compare settings.",
             ] {
                 ui.horizontal_top(|ui| {

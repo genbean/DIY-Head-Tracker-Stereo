@@ -110,6 +110,8 @@ pub struct CalibOutcome {
     pub calib: StereoCalibration,
     pub per_view_rms: Vec<f64>,
     pub warnings: Vec<String>,
+    /// The captures were the wrong way round and were solved again swapped.
+    pub swapped: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -165,6 +167,9 @@ pub struct Shared {
     pub udp_error: Option<String>,
     pub provider_note: String,
     pub recenters: u64,
+    /// Set when the worker has swapped the lens halves itself; the GUI copies it into the
+    /// settings it saves (and clears it).
+    pub swap_lr: Option<bool>,
 }
 
 impl Default for Shared {
@@ -192,6 +197,7 @@ impl Default for Shared {
             udp_error: None,
             provider_note: String::new(),
             recenters: 0,
+            swap_lr: None,
         }
     }
 }
@@ -240,6 +246,61 @@ fn filter_dt(last_seq: Option<u64>, seq: u64, period_s: f64) -> f64 {
 /// A calibration file can be used at this lens image size (same size, or the same aspect ratio scaled).
 fn calibration_fits(c: &StereoCalibration, w: u32, h: u32) -> bool {
     (c.width, c.height) == (w, h) || (c.width as f64 / c.height as f64 - w as f64 / h as f64).abs() < 0.01
+}
+
+/// Whether a lens measurement shows the halves swapped: `None` until it is clear (enough
+/// matches, nearly all disparities one sign). Swapped halves give negative disparities.
+fn halves_swapped(o: &LensOffset) -> Option<bool> {
+    if o.matches < 12 {
+        None
+    } else if o.positive > 0.8 {
+        Some(false)
+    } else if o.positive < 0.2 {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Solve the stereo calibration from captured board corners. If the result puts the right lens
+/// on the left (the halves arrive swapped), solve again with the halves exchanged and say so,
+/// so the user never has to fix the lens order by hand.
+fn solve_calibration(
+    spec: BoardSpec,
+    left: &[Corners],
+    right: &[Corners],
+    (w, h): (u32, u32),
+    nominal_b: f64,
+) -> anyhow::Result<CalibOutcome> {
+    let obj = spec.object_points();
+    let solve = |l: &[Corners], r: &[Corners]| {
+        calib::calibrate_stereo(&obj, l, r, w, h, DistModel::K1K2P1P2).map(|res| (StereoCalibration::from_result(&res, w, h, spec), res))
+    };
+    let (mut calib, mut res) = solve(left, right)?;
+    let mut swapped = false;
+    // the right camera sits at +x in the left camera's frame, so tvec.x is negative
+    if calib.tvec[0] > 0.0 {
+        if let Ok((c2, r2)) = solve(right, left) {
+            if c2.tvec[0] < 0.0 {
+                (calib, res, swapped) = (c2, r2, true);
+            }
+        }
+    }
+    let mut warnings = Vec::new();
+    if calib.tvec[0] > 0.0 {
+        warnings.push("The lens order is unclear (the right lens appears to be on the left): recapture with the board fully in view.".to_string());
+    }
+    let b = calib.baseline_mm();
+    if (b - nominal_b).abs() > 0.2 * nominal_b {
+        warnings.push(format!("Measured baseline {b:.1} mm is far from the expected {nominal_b:.0} mm: check the square size you entered."));
+    }
+    if calib.rms > 0.6 {
+        warnings.push(format!(
+            "Reprojection error {:.2} px is high: hold the board flat and still, make sure it is sharp, and recapture.",
+            calib.rms
+        ));
+    }
+    Ok(CalibOutcome { calib, per_view_rms: res.per_view_rms, warnings, swapped })
 }
 
 fn ema(old: f64, new: f64) -> f64 {
@@ -306,6 +367,8 @@ struct Worker {
     /// Attempts so far and when to try next (a dark or flat scene may give too few matches).
     lens_tries: u32,
     lens_next: Instant,
+    /// The lens halves have been swapped automatically once this run (never flip-flop).
+    auto_swapped: bool,
 }
 
 impl Worker {
@@ -357,6 +420,7 @@ impl Worker {
             lens: None,
             lens_tries: 0,
             lens_next: Instant::now(),
+            auto_swapped: false,
         }
     }
 
@@ -596,32 +660,37 @@ impl Worker {
 
     /// Without a usable calibration file, measure how the lenses line up from the live image
     /// (about 40 ms, once; retried every 2 s for a while if the scene has too little texture),
-    /// so the nominal rig allows for the vertical offset and a swapped lens order is noticed.
-    fn measure_lenses(&mut self, f: &StereoFrame) {
+    /// so the nominal rig allows for the vertical offset and swapped halves are put right.
+    /// Returns true if it restarted the camera to swap the halves (drop this frame).
+    fn measure_lenses(&mut self, f: &StereoFrame) -> bool {
         let size = (f.left.width, f.left.height);
         let file_fits = self.calib_file.as_ref().is_some_and(|c| calibration_fits(c, size.0, size.1));
         if file_fits || self.lens.is_some_and(|(s, _)| s == size) || self.lens_tries >= 15 || Instant::now() < self.lens_next {
-            return;
+            return false;
         }
         self.lens_tries += 1;
         self.lens_next = Instant::now() + Duration::from_secs(2);
         let t = Instant::now();
         let o = lens_offset(&f.left, &f.right);
         let ms = t.elapsed().as_secs_f64() * 1e3;
-        match o {
-            Some(o) if o.matches >= 12 && (o.positive > 0.8 || o.positive < 0.2) => {
-                log(format!(
-                    "lens alignment: disparity {:+.1} px ({:.0} % positive), right image {:+.1} px vertically, {} points, {ms:.0} ms",
-                    o.disparity,
-                    o.positive * 100.0,
-                    o.dy,
-                    o.matches
-                ));
-                self.lens = Some((size, o));
-                self.calib = None;
-            }
-            _ => log(format!("lens alignment: not enough texture to measure yet (try {}, {ms:.0} ms)", self.lens_tries)),
+        let Some((o, swapped)) = o.and_then(|o| halves_swapped(&o).map(|s| (o, s))) else {
+            log(format!("lens alignment: not enough texture to measure yet (try {}, {ms:.0} ms)", self.lens_tries));
+            return false;
+        };
+        log(format!(
+            "lens alignment: disparity {:+.1} px ({:.0} % positive), right image {:+.1} px vertically, {} points, {ms:.0} ms",
+            o.disparity,
+            o.positive * 100.0,
+            o.dy,
+            o.matches
+        ));
+        if swapped && !self.auto_swapped {
+            self.swap_lens_order("the left half shows the right lens");
+            return true;
         }
+        self.lens = Some((size, o));
+        self.calib = None;
+        false
     }
 
     /// Calibration matching the current image size (file if it fits, otherwise the nominal one).
@@ -656,8 +725,9 @@ impl Worker {
                 )
             });
             match lens {
+                // only after one automatic swap already: the scene is confusing the measurement
                 Some(o) if o.positive < 0.5 => s.push_str(
-                    " The left and right halves look swapped: tick Settings > Camera > Swap left / right.",
+                    " The lens order is unclear: point the camera at a scene with more detail, or run the calibration.",
                 ),
                 Some(o) if o.dy.abs() >= 1.0 => {
                     s.push_str(&format!(" Measured lens offset: right image {:+.0} px vertically (allowed for).", o.dy))
@@ -696,7 +766,9 @@ impl Worker {
             self.set_phase(Phase::Running);
         }
         let (w, h) = (f.left.width, f.left.height);
-        self.measure_lenses(&f);
+        if self.measure_lenses(&f) {
+            return;
+        }
         self.ensure_calibration(w, h);
         let (dl, dr) = (Arc::new(half(&f.left)), Arc::new(half(&f.right)));
         match self.mode {
@@ -1001,34 +1073,8 @@ impl Worker {
             sh.calib.running = true;
             sh.calib.message = "Calibrating...".into();
         }
-        let repaint_needed = true;
         std::thread::spawn(move || {
-            let obj = spec.object_points();
-            let r = calib::calibrate_stereo(&obj, &left, &right, w, h, DistModel::K1K2P1P2).map(|res| {
-                let calib = StereoCalibration::from_result(&res, w, h, spec);
-                let mut warnings = Vec::new();
-                if calib.tvec[0] > 0.0 {
-                    warnings.push(
-                        "The right lens appears to be on the left: tick \"Swap left/right\" in Settings, then calibrate again."
-                            .to_string(),
-                    );
-                }
-                let b = calib.baseline_mm();
-                if (b - nominal_b).abs() > 0.2 * nominal_b {
-                    warnings.push(format!(
-                        "Measured baseline {b:.1} mm is far from the expected {nominal_b:.0} mm: check the square size you entered."
-                    ));
-                }
-                if calib.rms > 0.6 {
-                    warnings.push(format!(
-                        "Reprojection error {:.2} px is high: hold the board flat and still, make sure it is sharp, and recapture.",
-                        calib.rms
-                    ));
-                }
-                CalibOutcome { calib, per_view_rms: res.per_view_rms, warnings }
-            });
-            let _ = tx.send(r);
-            let _ = repaint_needed;
+            let _ = tx.send(solve_calibration(spec, &left, &right, (w, h), nominal_b));
         });
     }
 
@@ -1040,29 +1086,53 @@ impl Worker {
             Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("calibration thread failed")),
         };
         self.calib_rx = None;
-        let mut sh = self.sh();
-        sh.calib.running = false;
+        self.sh().calib.running = false;
         match r {
             Ok(o) => {
                 log(format!(
-                    "calibration: rms {:.3} (L {:.3} R {:.3}) baseline {:.2} mm, {} of {} poses",
+                    "calibration: rms {:.3} (L {:.3} R {:.3}) baseline {:.2} mm, {} of {} poses{}",
                     o.calib.rms,
                     o.calib.rms_left,
                     o.calib.rms_right,
                     o.calib.baseline_mm(),
                     o.calib.views,
-                    o.per_view_rms.len()
+                    o.per_view_rms.len(),
+                    if o.swapped { ", lens halves swapped" } else { "" }
                 ));
-                sh.calib.message = "Done. Check the numbers below, then Save.".into();
+                let mut msg = "Done. Check the numbers below, then Save.".to_string();
+                if o.swapped {
+                    // the solution is for exchanged halves: make the live image and the captures match it
+                    for c in &mut self.captures {
+                        std::mem::swap(&mut c.0, &mut c.1);
+                    }
+                    let spec = self.settings.board;
+                    let ids = [0, spec.cols - 1, spec.corner_count() - 1, (spec.rows - 1) * spec.cols];
+                    let coverage = self.captures.iter().map(|(c, _)| std::array::from_fn(|k| c[ids[k]])).collect();
+                    self.sh().calib.coverage = coverage;
+                    self.swap_lens_order("calibration found the right lens on the left");
+                    msg = format!("The camera sends the lens images the other way round, so the app has swapped them. {msg}");
+                }
+                let mut sh = self.sh();
+                sh.calib.message = msg;
                 sh.calib.result = Some(o);
             }
             Err(e) => {
                 log(format!("calibration failed: {e:#}"));
-                sh.calib.message = format!("Calibration failed: {e:#}");
+                self.sh().calib.message = format!("Calibration failed: {e:#}");
             }
         }
-        drop(sh);
         (self.repaint)();
+    }
+
+    /// Exchange the left and right halves of the camera image (Settings > Camera > Swap), tell
+    /// the GUI so it saves the setting, and restart the camera. Done at most once a run, so a
+    /// confusing scene can't make it flip back and forth.
+    fn swap_lens_order(&mut self, why: &str) {
+        self.auto_swapped = true;
+        self.settings.swap_lr = !self.settings.swap_lr;
+        log(format!("lens order: {why}; swapping the halves (swap_lr = {})", self.settings.swap_lr));
+        self.sh().swap_lr = Some(self.settings.swap_lr);
+        self.start_source();
     }
 
     fn save_calibration(&mut self) {
@@ -1084,6 +1154,56 @@ impl Worker {
 mod tests {
     use super::*;
     use crate::filter::OneEuroParams;
+    use crate::geom::Intrinsics;
+    use nalgebra::{Rotation3, Vector3};
+
+    #[test]
+    fn lens_order_is_decided_only_when_clear() {
+        let o = |positive: f32, matches: usize| LensOffset { disparity: 40.0, dy: 32.0, positive, matches };
+        assert_eq!(halves_swapped(&o(1.0, 13)), Some(false));
+        assert_eq!(halves_swapped(&o(0.0, 13)), Some(true));
+        // mixed signs or too few matches: wait for a better view
+        assert_eq!(halves_swapped(&o(0.5, 40)), None);
+        assert_eq!(halves_swapped(&o(0.0, 5)), None);
+    }
+
+    /// Board corners seen by a stereo camera, projected exactly (no image), for the solver.
+    fn board_views(spec: &BoardSpec, kl: &Intrinsics, kr: &Intrinsics, rel: &Pose) -> (Vec<Corners>, Vec<Corners>) {
+        let obj = spec.object_points();
+        let c = Vector3::new(spec.cols as f64 * spec.square_mm / 2.0, spec.rows as f64 * spec.square_mm / 2.0, 0.0);
+        let (mut lv, mut rv) = (Vec::new(), Vec::new());
+        for k in 0..14 {
+            let a = k as f64;
+            let r = Rotation3::from_scaled_axis(Vector3::new(0.35 * (a * 1.3).sin(), 0.4 * (a * 0.7).cos(), 0.2 * (a * 2.1).sin()));
+            let t = Vector3::new(32.0 + 90.0 * (a * 0.9).sin(), 60.0 * (a * 1.7).cos(), 550.0 + 20.0 * a);
+            let pose = Pose { r, t: t - r * c };
+            let proj = |k: &Intrinsics, p: &Pose| -> Corners {
+                obj.iter().map(|q| k.project(&p.apply(q)).map(|(u, v)| [u, v]).unwrap()).collect()
+            };
+            lv.push(proj(kl, &pose));
+            rv.push(proj(kr, &rel.compose(&pose)));
+        }
+        (lv, rv)
+    }
+
+    #[test]
+    fn calibration_puts_swapped_halves_right_by_itself() {
+        let spec = BoardSpec::default();
+        let kl = Intrinsics { fx: 760.0, fy: 762.0, cx: 640.0, cy: 400.0, dist: [-0.1, 0.03, 0.0, 0.0, 0.0] };
+        let kr = Intrinsics { fx: 765.0, fy: 766.0, cx: 636.0, cy: 432.0, dist: [-0.1, 0.03, 0.0, 0.0, 0.0] };
+        let rel = Pose::from_params(&[0.004, -0.01, 0.003, -64.0, 0.4, 0.8]);
+        let (lv, rv) = board_views(&spec, &kl, &kr, &rel);
+
+        let ok = solve_calibration(spec, &lv, &rv, (1280, 800), 64.0).unwrap();
+        assert!(!ok.swapped && ok.calib.tvec[0] < 0.0, "{:?}", ok.calib.tvec);
+
+        // the camera delivers the right lens in the left half
+        let fixed = solve_calibration(spec, &rv, &lv, (1280, 800), 64.0).unwrap();
+        assert!(fixed.swapped, "should have noticed the swapped halves");
+        assert!(fixed.calib.tvec[0] < 0.0 && (fixed.calib.baseline_mm() - 64.0).abs() < 1.0, "{:?}", fixed.calib.tvec);
+        assert!((fixed.calib.left.cy - kl.cy).abs() < 2.0, "left lens is the real left one: cy {}", fixed.calib.left.cy);
+        assert!(fixed.warnings.is_empty(), "{:?}", fixed.warnings);
+    }
 
     #[test]
     fn filter_dt_counts_frames_not_arrival_gaps() {

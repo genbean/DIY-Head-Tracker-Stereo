@@ -171,6 +171,7 @@ Real SVPRO camera ([real camera report](../docs/reports/real_camera_test.md)):
 - MJPG 2560x800 picked automatically, 115–119 fps delivered (in pairs every 16 ms), decode 2 ms.
 - Auto exposure is the default. Exposure −3 is the longest manual value that keeps 120 fps.
 - The right lens sits 32 px lower than the left. Before calibration the app measures this and allows for it.
+- The lens order is checked and swapped automatically, at start and during calibration.
 - Face tracking and calibration with the real camera are not tested yet.
 
 On synthetic data (see the e2e report):

@@ -1,6 +1,6 @@
 # Real camera test (SVPRO dual OV9281)
 
-This is the first run of the PC app against the real camera: an SVPRO "3D Global Shutter Camera", USB `vid_32e4 pid_9282`, plugged straight into the PC (not yet through the LED board).
+This is the first run of the PC app against the real camera: an SVPRO "3D Global Shutter Camera", USB `vid_32e4 pid_9282`. It was plugged straight into the PC. The IR LEDs haven't arrived, so everything here is in room light. Repeat the exposure table and the face tests once the LED board is fitted.
 
 Nobody sat in front of the camera, so this covers capture, decode, camera controls, lens geometry and the app's start-up path. It does not cover face tracking accuracy. The steps that need a person or the printed board are listed at the end.
 
@@ -48,6 +48,7 @@ The uncalibrated (nominal) rig assumes level lenses, so it couldn't triangulate 
 | The app picked **MJPG 2560x720 @120**, a crop that loses 80 rows. `choose_mode`'s tie-break preferred width only. | Tie-break on pixel count, then MJPG. It now picks **MJPG 2560x800 @120**. The same bug in `landmark_test --camera` now uses `choose_mode`. | `source::tests::picks_full_sensor_mjpg_120_on_svpro` (the camera's real mode list), `more_rows_win_regardless_of_mode_order` |
 | Exposure/gain left on auto were never written, so the app inherited whatever the last program left (e.g. a black −9 from a test). Unticking Manual didn't put auto back. | `source::startup_control`: at every start, and when Manual is unticked, set auto (or the default for gain, which has no auto). Settings text explains it and gives the exposure/fps table. `camprobe` restores the controls on exit. | `startup_controls_restore_auto_or_default`, `startup_controls_apply_saved_manual_values` |
 | The nominal rig couldn't track at all with the 32 px vertical lens offset. | The pipeline measures the lens offset from live frames (every 2 s, up to 15 tries, needs ≥ 12 matches all one sign) while no calibration fits. It shifts the nominal right lens's `cy` by it, and the status line says so. If the halves look swapped it says to tick Swap left / right. | `align::tests::lens_offset_finds_disparity_and_vertical_offset`, `calib::tests::nominal_rig_with_vertical_offset_triangulates_misaligned_lenses` |
+| The lens order (Swap left / right) had to be ticked by hand when a camera sends its halves the other way round. | Automatic. At start (before calibrating), a clearly negative disparity swaps the halves and restarts the camera, at most once a run. If calibration finds the right lens on the left, it solves again with the captures exchanged and swaps the halves. Either way the GUI saves the setting. Checked live: started with Swap wrongly ticked, the app found 0 % positive disparity at 3 s, swapped, re-measured +34.8 px (100 % positive) and saved the setting. | `pipeline::tests::lens_order_is_decided_only_when_clear`, `calibration_puts_swapped_halves_right_by_itself` |
 | Paired frame delivery made the One-Euro filter's dt alternate between ~0 and ~16 ms, so it smoothed less when still. | dt is now frames elapsed (from the sequence number) × the measured frame period, not the arrival gap. | `pipeline::tests::filter_dt_counts_frames_not_arrival_gaps`, `paired_delivery_is_smoothed_like_steady_delivery` |
 
 Effect of the last fix, in a simulation of the app's filter on a noisy pose:
@@ -71,7 +72,7 @@ Effect of the last fix, in a simulation of the app's filter on a noisy pose:
 
 With the offset allowed for, the nominal rig is as good as it is on a perfect camera.
 
-The end-to-end synthetic test still passes after the changes ([e2e_synthetic.md](e2e_synthetic.md)): calibration 0.115 px, yaw 0.75° RMS, still jitter 0.056°, landmarks 10.8 ms, frame to UDP 11.7 ms.
+The end-to-end synthetic test still passes after the changes ([e2e_synthetic.md](e2e_synthetic.md)): calibration 0.115 px, yaw 0.73° RMS, still jitter 0.057°, landmarks 10.9 ms, frame to UDP 11.7 ms. The yaw error varies between runs (0.73–1.03° over the last four), because which replayed frames get processed depends on timing.
 
 ## The app with the live camera
 
@@ -82,6 +83,19 @@ The end-to-end synthetic test still passes after the changes ([e2e_synthetic.md]
 - On exit the log sometimes shows `landmarks: onnxruntime::TensorTypeBase::GetElementType is not implemented`. This is a shutdown race in the landmark thread and is harmless.
 
 `landmark_test --camera` on 240 frames of the ceiling (DirectML): no face was accepted. In a few frames the landmarker latched onto a dark round object in the right view only. Tracking needs a face in both views, so this is harmless. The right lens's view has a bright patch along its right edge, which looks like something close to the lens (the mount or a cable).
+
+## Calibration on every user's camera
+
+Each camera built will differ: lens spacing, focus, how level the two sensors sit, and possibly the lens order. A user can do all of it in the app, whenever they want, with no tools:
+
+| What | How |
+|---|---|
+| Video mode | Automatic: the full-sensor 120 fps mode. |
+| Exposure and gain | Automatic exposure and default gain, set at every start. Manual values in Settings > Camera if wanted. |
+| Lens order | Automatic, at start and during calibration (above). |
+| Lens alignment before calibrating | Automatic: the vertical offset is measured from the live image and allowed for. Tracking works straight away, just less accurately. |
+| Full stereo calibration | Calibration tab, any time. It opens the printable board, captures poses by itself whenever the board is held still somewhere new, solves, and shows the error and warnings. One click saves it. The only manual step is the optional ruler check of the printed square size, which scales distances (x/y/z), not angles. |
+| Recenter | The Recenter button or hotkey. |
 
 ## What still needs you
 
@@ -98,7 +112,7 @@ Run these from `software\` (release builds) in this order. Each takes a few minu
    Then in the GUI press Recenter, open the Jitter test and sit still for it.
 2. **Calibration.** Print the board (`cargo run --release --bin make_boards -- boards`, A4 or Letter at 100 %), tape it to something flat, and follow the Calibration tab's wizard. Afterwards repeat the pose check with the saved calibration file in place of `--nominal`.
 3. **Sensor sync.** Wave a hand quickly across both lenses and record it (`camprobe --record 120 --record-dir <dir>`). The hand should be at the same height in each left/right pair. If the two lenses expose at different times, fast head turns will triangulate badly.
-4. **IR.** These tests used room light. In the dark the camera needs the LED board's 850 nm LEDs, and the exposure and fps table above will change.
+4. **IR, once the LEDs arrive.** Repeat `camprobe --sweep` and steps 1 and 3 with the LED board fitted, in the dark and in room light. The exposure and fps table above will change.
 
 ## Tool changes
 

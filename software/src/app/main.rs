@@ -397,6 +397,10 @@ impl App {
 
     /// Push edited settings to the worker; save to disk once edits pause.
     fn sync_settings(&mut self) {
+        // the worker swaps the lens halves itself when it finds them the wrong way round
+        if let Some(v) = self.handle.shared.lock().unwrap().swap_lr.take() {
+            self.settings.swap_lr = v;
+        }
         if self.settings != self.applied {
             self.applied = self.settings.clone();
             self.send(Cmd::ApplySettings(Box::new(self.settings.clone())));

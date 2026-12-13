@@ -111,6 +111,10 @@ fn central(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
     };
     crate::ui_kit::frame(ui).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
+        // room for two lines and the hold-still bar, so the pictures below stay put as the
+        // message changes
+        let s = ui.spacing();
+        ui.set_min_height(2.0 * 25.0 + s.item_spacing.y + s.interact_size.y);
         ui.add(egui::Label::new(RichText::new(text).size(18.0).color(col)).wrap());
         if sh.calib.guide_kind == Some(GuideKind::Hold) && sh.calib.result.is_none() {
             ui.add(egui::ProgressBar::new(sh.calib.still).desired_width(260.0).text("hold still"));
@@ -183,13 +187,22 @@ fn central(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
         }
     }
     ui.horizontal(|ui| {
+        // fixed widths: "found" / "not found" and the timing change every frame, and the
+        // text after them mustn't move
+        let fixed = |ui: &mut egui::Ui, w: f32, t: RichText| {
+            let h = ui.spacing().interact_size.y;
+            ui.allocate_ui_with_layout(egui::vec2(w, h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_width(w);
+                ui.label(t);
+            });
+        };
         let ok = |b: bool| if b { RichText::new("found").color(GREEN) } else { RichText::new("not found").color(RED) };
         ui.label("Board in left lens:");
-        ui.label(ok(sh.calib.detected[0].is_some()));
-        ui.label("  right lens:");
-        ui.label(ok(sh.calib.detected[1].is_some()));
+        fixed(ui, 64.0, ok(sh.calib.detected[0].is_some()));
+        ui.label("right lens:");
+        fixed(ui, 64.0, ok(sh.calib.detected[1].is_some()));
         ui.separator();
-        ui.label(RichText::new(format!("detector {:.0} ms", sh.calib.detect_ms)).weak());
+        fixed(ui, 84.0, RichText::new(format!("detector {:.0} ms", sh.calib.detect_ms)).weak());
         if sh.calib.result.is_none() {
             ui.separator();
             ui.label(RichText::new("Green thirds: covered. Yellow outline: put the board there next.").weak());

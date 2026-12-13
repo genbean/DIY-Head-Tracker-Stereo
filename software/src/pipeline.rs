@@ -404,6 +404,8 @@ struct Worker {
     capture_size: (u32, u32),
     prev_corners: Option<(Corners, Corners)>,
     still_since: Option<Instant>,
+    /// Holds each instruction long enough to read.
+    guide_steady: guide::SteadyGuide,
     capture_now: bool,
     calib_rx: Option<Receiver<anyhow::Result<CalibOutcome>>>,
     fps_window: (Instant, u32),
@@ -459,6 +461,7 @@ impl Worker {
             capture_size: (0, 0),
             prev_corners: None,
             still_since: None,
+            guide_steady: Default::default(),
             capture_now: false,
             calib_rx: None,
             fps_window: (Instant::now(), 0),
@@ -576,6 +579,7 @@ impl Worker {
                 self.mode = m;
                 self.prev_corners = None;
                 self.still_since = None;
+                self.guide_steady = Default::default();
                 let mut sh = self.sh();
                 sh.mode = m;
                 sh.calib.detected = [None, None];
@@ -1102,7 +1106,9 @@ impl Worker {
         };
         let n = self.captures.len();
         let targets = Coverage::of(&self.capture_tags);
-        let mut sh = self.sh();
+        let now = self.t0.elapsed().as_secs_f64();
+        let shared = self.shared.clone();
+        let mut sh = shared.lock().unwrap();
         if captured {
             let c = &self.captures[n - 1].0;
             let ids = [0, spec.cols - 1, spec.corner_count() - 1, (spec.rows - 1) * spec.cols];
@@ -1113,6 +1119,7 @@ impl Worker {
         let just = sh.calib.last_capture.is_some_and(|t| t.elapsed().as_secs_f64() < 1.5);
         let live = LiveBoard { seen: [dl.is_some(), dr.is_some()], tags: live_tags, still, novel: novel_now, just_captured: just };
         let (kind, text) = guidance(&live, n, sh.calib.auto, &targets);
+        let (kind, text) = self.guide_steady.update(now, kind, text);
         sh.calib.guide_kind = Some(kind);
         sh.calib.guide = text;
         sh.calib.targets = targets;

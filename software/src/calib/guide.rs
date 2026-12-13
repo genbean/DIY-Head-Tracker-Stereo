@@ -262,6 +262,47 @@ pub fn guidance(b: &LiveBoard, captures: usize, auto: bool, cov: &Coverage) -> (
     }
 }
 
+/// Keeps the instruction on show long enough to read. The board is often found in one frame
+/// and missed in the next, so `guidance` can change 100 times a second. A new message replaces
+/// the one on show once it has stayed the same for `SETTLE_S` and the old one has been up for
+/// `MIN_SHOW_S`. A capture is announced at once.
+#[derive(Clone, Debug, Default)]
+pub struct SteadyGuide {
+    shown: Option<(GuideKind, String, f64)>,
+    pending: Option<(GuideKind, String, f64)>,
+}
+
+impl SteadyGuide {
+    pub const SETTLE_S: f64 = 0.3;
+    pub const MIN_SHOW_S: f64 = 1.0;
+
+    /// The message to show at time `now` (seconds, any origin), given this frame's guidance.
+    pub fn update(&mut self, now: f64, kind: GuideKind, text: String) -> (GuideKind, String) {
+        let switch = match &self.shown {
+            None => true,
+            Some((k, t, _)) if *k == kind && *t == text => {
+                self.pending = None;
+                false
+            }
+            Some(_) if kind == GuideKind::Captured => true,
+            Some((_, _, since)) => {
+                let same = self.pending.as_ref().is_some_and(|(k, t, _)| *k == kind && *t == text);
+                if !same {
+                    self.pending = Some((kind, text.clone(), now));
+                }
+                let settled = self.pending.as_ref().is_some_and(|(_, _, p)| now - p >= Self::SETTLE_S);
+                settled && now - since >= Self::MIN_SHOW_S
+            }
+        };
+        if switch {
+            self.shown = Some((kind, text, now));
+            self.pending = None;
+        }
+        let (k, t, _) = self.shown.as_ref().expect("set above");
+        (*k, t.clone())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Grade {
     Poor,
@@ -537,6 +578,33 @@ mod tests {
         assert!(guidance(&far, 0, true, &cov).1.contains("too far"));
         let done = LiveBoard { just_captured: true, ..both };
         assert!(guidance(&done, 20, true, &cov).1.contains("Run calibration"));
+    }
+
+    #[test]
+    fn flickering_detection_does_not_flicker_the_message() {
+        use GuideKind::*;
+        let mut g = SteadyGuide::default();
+        let look = || (Searching, "Looking for the board".to_string());
+        let left = || (Adjust, "Only the left lens sees the whole board".to_string());
+        assert_eq!(g.update(0.0, look().0, look().1), look());
+        // the board found every other frame at 116 fps for 2 s: the first message stays
+        for i in 1..232 {
+            let (k, t) = if i % 2 == 0 { look() } else { left() };
+            assert_eq!(g.update(i as f64 / 116.0, k, t), look(), "frame {i}");
+        }
+        // the new message holds for 0.3 s: it replaces the old one
+        let mut shown = look();
+        for i in 0..40 {
+            shown = g.update(2.0 + i as f64 / 116.0, left().0, left().1);
+        }
+        assert_eq!(shown, left());
+        // too soon after that for another change (the first is up for less than a second)
+        for i in 0..40 {
+            shown = g.update(2.4 + i as f64 / 116.0, look().0, look().1);
+        }
+        assert_eq!(shown, left());
+        // a capture shows at once
+        assert_eq!(g.update(2.8, Captured, "Captured pose 1".into()).0, Captured);
     }
 
     fn one_cov() -> Coverage {

@@ -94,8 +94,46 @@ Each camera built will differ: lens spacing, focus, how level the two sensors si
 | Exposure and gain | Automatic exposure and default gain, set at every start. Manual values in Settings > Camera if wanted. |
 | Lens order | Automatic, at start and during calibration (above). |
 | Lens alignment before calibrating | Automatic: the vertical offset is measured from the live image and allowed for. Tracking works straight away, just less accurately. |
-| Full stereo calibration | Calibration tab, any time. It opens the printable board, captures poses by itself whenever the board is held still somewhere new, solves, and shows the error and warnings. One click saves it. The only manual step is the optional ruler check of the printed square size, which scales distances (x/y/z), not angles. |
+| Full stereo calibration | Calibration tab, any time, in four steps (below). The only manual step is the optional ruler check of the printed square size, which scales distances (x/y/z), not angles. |
 | Recenter | The Recenter button or hotkey. |
+
+### The calibration wizard
+
+Each step says what the user does ("You:") and what the app is doing ("App:"). Finished steps fold away to a one-line summary. A large instruction above the pictures always says what to do next.
+
+1. **Print the board.** Opens the A4 or Letter PDF.
+2. **Capture board poses.** The app looks for the board in both lenses on every frame and says what is wrong, for example:
+   - only one lens sees the whole board;
+   - the board is too far away;
+   - this position is already captured.
+
+   It captures a pose when the board is held still somewhere new. A checklist of 15 positions and angles tracks coverage: 9 parts of the picture, the board turned with each of its 4 sides nearer, and near and far. The next part of the picture to fill is outlined on the left image, and the instruction names it ("move the board so it shows in the top-left corner of the picture").
+3. **Calibrate.** Solves, then grades the result Excellent / Good / Usable / Poor. The grade is the weakest of:
+   - the fit (under 0.25 px is excellent);
+   - the number of poses used;
+   - lens spacing against the expected 64 mm, which catches a wrong square size;
+   - lens order.
+
+   Coverage can hold the grade at Good, but it can't fail a calibration on its own: it predicts accuracy rather than measuring it.
+4. **Check and save.** A live check measures the board with the calibration on views the solver never saw. The left and right sight lines to each corner should meet, and the squares should come out at their printed size. This works on any calibration, so it also shows how far off the uncalibrated guess is.
+
+On the synthetic board sequence (`e2e_test`):
+
+| | Sight lines meet within | Square size | Live grade |
+|---|---|---|---|
+| Uncalibrated guess | 1.7–2.2 mm | −9.5 to −14.5 % | Poor |
+| New calibration | 0.06–0.09 mm | +0.2 % | Excellent |
+
+The solve was graded Good there: the replayed poses cover only 5 of the 15 checklist items.
+
+### After calibration, during use
+
+The stereo calibration doesn't change once it is saved. What runs continuously during use:
+- the camera's own auto exposure;
+- the One-Euro filter;
+- the robust pose solver, which ignores landmarks that disagree.
+
+The lens offset measurement only runs while there is no calibration. If the mount is knocked or a lens shifts, the calibration no longer matches. Today the only sign is a larger "Pose RMS" on the Tracking tab; the fix is to run the wizard again.
 
 ## What still needs you
 
@@ -110,7 +148,7 @@ Run these from `software\` (release builds) in this order. Each takes a few minu
    cargo run --release --bin pose_check -- ..\docs\reports\landmark_test\real_still\frames --nominal --quiet
    ```
    Then in the GUI press Recenter, open the Jitter test and sit still for it.
-2. **Calibration.** Print the board (`cargo run --release --bin make_boards -- boards`, A4 or Letter at 100 %), tape it to something flat, and follow the Calibration tab's wizard. Afterwards repeat the pose check with the saved calibration file in place of `--nominal`.
+2. **Calibration.** Print the board (Calibration tab > Open A4 / Letter PDF, at 100 %), fix it to something flat, and follow the Calibration tab's four steps. Note the grade and the live check numbers. Afterwards repeat the pose check with the saved calibration file in place of `--nominal`.
 3. **Sensor sync.** Wave a hand quickly across both lenses and record it (`camprobe --record 120 --record-dir <dir>`). The hand should be at the same height in each left/right pair. If the two lenses expose at different times, fast head turns will triangulate badly.
 4. **IR, once the LEDs arrive.** Repeat `camprobe --sweep` and steps 1 and 3 with the LED board fitted, in the dark and in room light. The exposure and fps table above will change.
 

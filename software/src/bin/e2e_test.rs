@@ -46,11 +46,16 @@ fn main() -> Result<()> {
     // ---------- calibration ----------
     h.tx.send(Cmd::SetMode(Mode::Calibration))?;
     let t0 = Instant::now();
+    // the wizard's live check of the uncalibrated guess, for comparison with the result
+    let mut before = None;
     loop {
         std::thread::sleep(Duration::from_millis(100));
         let sh = h.shared.lock().unwrap();
         if let pipeline::Phase::Error(e) = &sh.phase {
             bail!("pipeline error: {e}");
+        }
+        if sh.calib.live.is_some() && sh.calib.live_of.contains("uncalibrated") {
+            before = sh.calib.live;
         }
         // one pass of the 20-pose sequence
         if sh.source.frames >= 420 || t0.elapsed() > Duration::from_secs(90) {
@@ -71,6 +76,18 @@ fn main() -> Result<()> {
         }
     };
     let solve_s = t1.elapsed().as_secs_f64();
+    // the live check of the new calibration on the next board views
+    let t2 = Instant::now();
+    let after = loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let sh = h.shared.lock().unwrap();
+        if sh.calib.live.is_some() && sh.calib.live_of.contains("new calibration") && t2.elapsed() > Duration::from_secs(2) {
+            break sh.calib.live;
+        }
+        if t2.elapsed() > Duration::from_secs(20) {
+            break None;
+        }
+    };
     h.tx.send(Cmd::CalibSave)?;
     let c = &outcome.calib;
     let (rt, rc) = (truth.right_from_left(), c.right_from_left());
@@ -90,7 +107,27 @@ fn main() -> Result<()> {
         writeln!(report, "| {name} | {a} | {b} |")?;
     }
     writeln!(report, "\nRelative rotation error between the lenses: {rot_err:.3}°. Warnings: {}\n", if outcome.warnings.is_empty() { "none".to_string() } else { outcome.warnings.join("; ") })?;
-    println!("calibration rms {:.3} baseline {:.2} (true {:.2}) rot err {rot_err:.3}", c.rms, c.baseline_mm(), truth.baseline_mm());
+    if let Some(a) = &outcome.assessment {
+        writeln!(report, "Wizard's grade: **{}**", a.grade.name())?;
+        for (g, t) in &a.checks {
+            writeln!(report, "- {}: {t}", g.name())?;
+        }
+        writeln!(report)?;
+    }
+    let live = |l: &Option<stereo_headtracker::calib::guide::LiveCheck>| match l {
+        Some(l) => format!("rays meet within {:.2} mm, squares {:+.2} % → {}", l.ray_gap_mm, l.scale_err * 100.0, l.grade().name()),
+        None => "not measured".into(),
+    };
+    writeln!(report, "Wizard's live check on the board: uncalibrated guess {}; new calibration {}.\n", live(&before), live(&after))?;
+    println!(
+        "calibration rms {:.3} baseline {:.2} (true {:.2}) rot err {rot_err:.3}; grade {}; live before: {}; after: {}",
+        c.rms,
+        c.baseline_mm(),
+        truth.baseline_mm(),
+        outcome.assessment.as_ref().map_or("none", |a| a.grade.name()),
+        live(&before),
+        live(&after)
+    );
 
     // ---------- tracking ----------
     s.replay_dir = root.join("face").to_string_lossy().into();

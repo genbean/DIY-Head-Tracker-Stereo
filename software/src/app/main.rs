@@ -71,6 +71,9 @@ struct ShotPlan {
     idx: usize,
     since: Instant,
     requested: bool,
+    /// Calibration-only shots (STEREO_HT_SHOTS_CALIB): press Run calibration once 12 poses are in,
+    /// so the shot shows the grade and live check.
+    auto_calibrate: bool,
 }
 
 impl ShotPlan {
@@ -83,7 +86,7 @@ impl ShotPlan {
         } else {
             vec![(Tab::Tracking, first, "tracking"), (Tab::Curves, 1.5, "curves"), (Tab::Settings, 1.5, "settings"), (Tab::Help, 1.0, "help")]
         };
-        Some(ShotPlan { dir, steps, idx: 0, since: Instant::now(), requested: false })
+        Some(ShotPlan { dir, steps, idx: 0, since: Instant::now(), requested: false, auto_calibrate: only_calib })
     }
 }
 
@@ -478,6 +481,13 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             return;
+        }
+        if plan.auto_calibrate {
+            let sh = self.handle.shared.lock().unwrap();
+            if sh.calib.captures >= 12 && sh.calib.result.is_none() && !sh.calib.running {
+                plan.auto_calibrate = false;
+                let _ = self.handle.tx.send(Cmd::CalibRun);
+            }
         }
         let (tab, wait, name) = plan.steps[plan.idx];
         if self.tab != tab {

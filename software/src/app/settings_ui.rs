@@ -407,7 +407,7 @@ pub fn help(ui: &mut egui::Ui) {
         card(ui, "Getting started", |ui| {
             for (n, t) in [
                 "Plug in the stereo camera and mount it on top of the monitor, lenses level, facing you.",
-                "Calibration tab: print the board, capture about 20 poses, run the calibration and save it.",
+                "Calibration tab: follow its four steps. It tells you where to hold the printed board, captures the poses by itself, grades the result and checks it live before you save. Tracking works before this, just less accurately.",
                 "In a dark pit, light your face with the 850 nm IR LEDs; set a short manual exposure in Settings.",
                 "Leave this program running and start your sim. Games with TrackIR or freetrack support connect by themselves (Settings > Game output shows which one).",
                 "Sit normally, look at the centre of the screen and press Recenter (or your recenter key).",

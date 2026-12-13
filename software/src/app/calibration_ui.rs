@@ -1,9 +1,14 @@
-//! Calibration wizard: print the board, capture poses, solve, save.
+//! Calibration wizard: print the board, capture poses, solve, check and save.
+//!
+//! Every step says what the app is doing and what the user should do, and the result is graded
+//! twice: from the solve (fit, poses, coverage, lens spacing) and live, by measuring the board
+//! with the calibration.
 
 use crate::ui_kit::{card, form, hint, row, SIDE_LABEL_W};
 use crate::view::{dot, line};
 use crate::App;
 use eframe::egui::{self, Color32, RichText};
+use stereo_headtracker::calib::guide::{Grade, GuideKind, Target, GOAL_POSES, MIN_POSES, TARGETS};
 use stereo_headtracker::calib::BoardSpec;
 use stereo_headtracker::pipeline::{Cmd, Shared};
 use stereo_headtracker::settings::{self, log};
@@ -31,24 +36,96 @@ fn open(path: &std::path::Path) {
     }
 }
 
+const GREEN: Color32 = Color32::from_rgb(90, 230, 120);
+const LIGHT_GREEN: Color32 = Color32::from_rgb(170, 230, 110);
+const YELLOW: Color32 = Color32::from_rgb(240, 210, 80);
+const ORANGE: Color32 = Color32::from_rgb(255, 170, 80);
+const RED: Color32 = Color32::from_rgb(255, 110, 90);
+const BLUE: Color32 = Color32::from_rgb(120, 180, 255);
+
+fn grade_colour(g: Grade) -> Color32 {
+    match g {
+        Grade::Excellent => GREEN,
+        Grade::Good => LIGHT_GREEN,
+        Grade::Usable => YELLOW,
+        Grade::Poor => RED,
+    }
+}
+
 pub fn show(app: &mut App, ui: &mut egui::Ui) {
     let sh = app.handle.shared.clone();
     let sh = sh.lock().unwrap();
     app.views.update(ui.ctx(), &sh);
 
-    egui::Panel::right("calib_side").default_size(400.0).size_range(320.0..=500.0).show(ui, |ui| {
+    egui::Panel::right("calib_side").default_size(420.0).size_range(340.0..=520.0).show(ui, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| steps(app, ui, &sh));
     });
 
     egui::CentralPanel::default().show(ui, |ui| central(app, ui, &sh));
 }
 
+/// Which step the user is on: 1 print, 2 capture, 3 calibrate, 4 check and save.
+fn current_step(sh: &Shared) -> usize {
+    match &sh.calib.result {
+        Some(_) => 4,
+        None if sh.calib.captures >= GOAL_POSES || (sh.calib.captures >= 12 && sh.calib.targets.next().is_none()) => 3,
+        None if sh.calib.captures > 0 || sh.calib.detected.iter().any(|d| d.is_some()) => 2,
+        None => 1,
+    }
+}
+
 fn central(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
-    let maps = app.views.show(ui, sh.image_size, ui.available_height() - 80.0);
+    // what to do now, in large type above the pictures
+    let (col, text) = match (sh.display.is_some(), sh.calib.guide_kind) {
+        (false, _) => (BLUE, "Waiting for the camera...".to_string()),
+        (true, Some(GuideKind::Searching)) | (true, None) => (BLUE, sh.calib.guide.clone()),
+        (true, Some(GuideKind::Adjust)) => (ORANGE, sh.calib.guide.clone()),
+        (true, Some(GuideKind::Hold)) => (YELLOW, sh.calib.guide.clone()),
+        (true, Some(GuideKind::Captured)) | (true, Some(GuideKind::Ready)) => (GREEN, sh.calib.guide.clone()),
+    };
+    let (col, text) = if sh.calib.result.is_some() && !sh.calib.saved {
+        (BLUE, "Calibration solved: see its grade on the right. Hold the board in view to check it live, then press Save calibration.".to_string())
+    } else if sh.calib.saved {
+        (GREEN, "Calibration saved and in use. You can hold the board up at any time to check it.".to_string())
+    } else {
+        (col, text)
+    };
+    crate::ui_kit::frame(ui).inner_margin(egui::Margin::symmetric(14, 10)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.add(egui::Label::new(RichText::new(text).size(18.0).color(col)).wrap());
+        if sh.calib.guide_kind == Some(GuideKind::Hold) && sh.calib.result.is_none() {
+            ui.add(egui::ProgressBar::new(sh.calib.still).desired_width(260.0).text("hold still"));
+        }
+    });
+    ui.add_space(6.0);
+
+    let maps = app.views.show(ui, sh.image_size, ui.available_height() - 60.0);
     if let Some(maps) = maps {
         let painter = ui.painter();
-        // captured poses (left lens)
         let pl = painter.with_clip_rect(maps[0].rect);
+        // the picture's thirds: covered ones tinted, the suggested next one outlined
+        if sh.calib.result.is_none() {
+            let (w, h) = (sh.image_size.0 as f32, sh.image_size.1 as f32);
+            let next = sh.calib.targets.next();
+            for r in 0..3 {
+                for c in 0..3 {
+                    let a = maps[0].to_screen([w * c as f32 / 3.0, h * r as f32 / 3.0]);
+                    let b = maps[0].to_screen([w * (c + 1) as f32 / 3.0, h * (r + 1) as f32 / 3.0]);
+                    let rect = egui::Rect::from_two_pos(a, b);
+                    if sh.calib.targets.has(Target::Cell(r, c)) {
+                        pl.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(60, 200, 100, 40));
+                    }
+                    pl.rect_stroke(rect, 0.0, egui::Stroke::new(1.0, Color32::from_white_alpha(40)), egui::StrokeKind::Inside);
+                    if next == Some(Target::Cell(r, c)) {
+                        let t = ui.input(|i| i.time) as f32;
+                        let alpha = (150.0 + 100.0 * (t * 4.0).sin()) as u8;
+                        pl.rect_stroke(rect.shrink(2.0), 4.0, egui::Stroke::new(3.0, Color32::from_rgba_unmultiplied(255, 220, 80, alpha)), egui::StrokeKind::Inside);
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
+        }
+        // captured poses (left lens)
         for q in &sh.calib.coverage {
             for k in 0..4 {
                 let a = maps[0].to_screen([q[k][0] as f32, q[k][1] as f32]);
@@ -81,22 +158,23 @@ fn central(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
         let flash = sh.calib.last_capture.is_some_and(|t| t.elapsed().as_secs_f32() < 0.4);
         if flash {
             for m in &maps {
-                painter.rect_stroke(m.rect, 0.0, egui::Stroke::new(5.0, Color32::from_rgb(90, 230, 120)), egui::StrokeKind::Inside);
+                painter.rect_stroke(m.rect, 0.0, egui::Stroke::new(5.0, GREEN), egui::StrokeKind::Inside);
             }
             ui.ctx().request_repaint();
         }
-    } else {
-        ui.label(RichText::new("Waiting for the camera...").size(18.0).weak());
     }
     ui.horizontal(|ui| {
-        let ok = |b: bool| if b { RichText::new("found").color(Color32::from_rgb(90, 230, 120)) } else { RichText::new("not found").color(Color32::from_rgb(255, 120, 100)) };
+        let ok = |b: bool| if b { RichText::new("found").color(GREEN) } else { RichText::new("not found").color(RED) };
         ui.label("Board in left lens:");
         ui.label(ok(sh.calib.detected[0].is_some()));
         ui.label("  right lens:");
         ui.label(ok(sh.calib.detected[1].is_some()));
         ui.separator();
-        ui.add(egui::ProgressBar::new(sh.calib.still).desired_width(140.0).text("hold still"));
         ui.label(RichText::new(format!("detector {:.0} ms", sh.calib.detect_ms)).weak());
+        if sh.calib.result.is_none() {
+            ui.separator();
+            ui.label(RichText::new("Green thirds: covered. Yellow outline: put the board there next.").weak());
+        }
     });
 }
 
@@ -104,10 +182,87 @@ fn wrapped(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(text).wrap());
 }
 
+/// "You:" / "The app:" lines that open each step.
+fn you(ui: &mut egui::Ui, text: &str) {
+    ui.horizontal_top(|ui| {
+        ui.label(RichText::new("You:").strong());
+        wrapped(ui, text);
+    });
+}
+
+fn the_app(ui: &mut egui::Ui, text: &str) {
+    ui.horizontal_top(|ui| {
+        ui.label(RichText::new("App:").strong());
+        ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
+    });
+}
+
+fn step_title(n: usize, title: &str, current: usize) -> String {
+    let state = if n < current {
+        "  (done)"
+    } else if n == current {
+        "  (now)"
+    } else {
+        ""
+    };
+    format!("Step {n} of 4: {title}{state}")
+}
+
+/// A small square mark drawn as a shape (the UI font has no check-mark glyphs): filled when
+/// done, outlined when not.
+fn mark(ui: &mut egui::Ui, done: bool, colour: Color32) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+    let r = r.translate(egui::vec2(0.0, 2.0));
+    if done {
+        ui.painter().rect_filled(r, 2.0, colour);
+    } else {
+        ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.5, Color32::GRAY), egui::StrokeKind::Inside);
+    }
+}
+
+/// A round coloured dot, for graded lines.
+fn grade_dot(ui: &mut egui::Ui, colour: Color32) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+    ui.painter().circle_filled(r.center() + egui::vec2(0.0, 3.0), 5.0, colour);
+}
+
+fn grade_line(ui: &mut egui::Ui, g: Grade, text: &str) {
+    ui.horizontal_top(|ui| {
+        grade_dot(ui, grade_colour(g));
+        wrapped(ui, text);
+    });
+}
+
+/// A step's card. Once the user is past it, only a one-line summary shows, with the full step
+/// folded away underneath, so the current step stays in view.
+fn section(ui: &mut egui::Ui, n: usize, title: &str, current: usize, summary: &str, body: impl FnOnce(&mut egui::Ui)) {
+    card(ui, &step_title(n, title, current), |ui| {
+        if n < current {
+            hint(ui, summary);
+            egui::CollapsingHeader::new("Show this step").id_salt(("calib_step", n)).show(ui, body);
+        } else {
+            body(ui);
+        }
+    });
+}
+
 fn steps(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
+    let step = current_step(sh);
     ui.add_space(8.0);
-    card(ui, "1.  Print the board", |ui| {
-        wrapped(ui, "A 10 × 7 checkerboard with 25 mm squares. Print it at 100 % (\"Actual size\"), then glue it flat to stiff card or foam board.");
+    let s1 = format!("Board printed; square size {:.2} mm.", app.settings.board.square_mm);
+    section(ui, 1, "Print the board", step, &s1, |ui| step1(app, ui));
+    let s2 = format!("{} poses, covering {} of {} positions and angles.", sh.calib.captures, sh.calib.targets.count(), sh.calib.targets.total());
+    // fold step 2 only once there is a result (step 3 can start while poses are still being added)
+    section(ui, 2, "Capture board poses", if sh.calib.result.is_some() { 3 } else { 2 }, &s2, |ui| step2(app, ui, sh));
+    card(ui, &step_title(3, "Calibrate", step), |ui| step3(app, ui, sh));
+    card(ui, &step_title(4, "Check and save", step), |ui| step4(app, ui, sh));
+    card(ui, "In use now", |ui| hint(ui, &sh.calibration_summary));
+}
+
+fn step1(app: &mut App, ui: &mut egui::Ui) {
+    {
+        you(ui, "Print the board at 100 % (\"Actual size\", not \"Fit to page\"). Glue or tape it completely flat to stiff card or foam board: a wavy board spoils the calibration.");
+        the_app(ui, "Made the board files: open one below.");
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| match boards_dir(&app.settings.board) {
             Ok(d) => {
@@ -132,22 +287,60 @@ fn steps(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
                 ui.add(egui::DragValue::new(&mut app.settings.board.square_mm).range(5.0..=100.0).speed(0.01).suffix(" mm").max_decimals(2));
             });
         });
-        hint(ui, "Measure 10 squares along the long side with a ruler and divide by 10. This sets the scale of every distance.");
-    });
+        hint(ui, "Optional: measure 10 squares along the long side with a ruler and divide by 10. It only affects distances (how far you move), not angles. Leave 25 mm if the print is true to size.");
+    }
+}
 
-    card(ui, "2.  Capture board poses", |ui| {
-        wrapped(ui, "Hold the board 40–90 cm from the camera so it is fully visible in both lenses. Move it to every part of the image and tilt it about 30° up, down, left and right. Each time you hold it still for half a second, a pose is captured.");
-        ui.add_space(4.0);
+fn step2(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
+    {
+        you(ui, "Hold the board 50–70 cm from the camera with all of it in view of both lenses. Follow the instruction above the pictures: move it to each highlighted part of the picture, tilt it, and bring it nearer and further. Hold it still for half a second at each place.");
+        the_app(ui, "Finds the board in both lenses on every frame. When you hold it still somewhere new, it captures that pose (the pictures flash green) and outlines it in blue.");
+        ui.add_space(6.0);
         let n = sh.calib.captures;
-        let col = if n >= 15 { Color32::from_rgb(90, 230, 120) } else if n >= 8 { Color32::YELLOW } else { ui.visuals().strong_text_color() };
+        let cov = &sh.calib.targets;
+        let col = if n >= 15 { GREEN } else if n >= MIN_POSES { YELLOW } else { ui.visuals().strong_text_color() };
         form(ui, "capture", SIDE_LABEL_W, |ui| {
             row(ui, "Poses captured", |ui| {
                 ui.label(RichText::new(n.to_string()).strong().size(16.0).color(col));
-                ui.label(RichText::new("aim for 20, at least 8").weak());
+                ui.label(RichText::new(format!("aim for {GOAL_POSES}, at least {MIN_POSES}")).weak());
             });
+            row(ui, "Coverage", |ui| {
+                let f = cov.count() as f32 / cov.total() as f32;
+                let c = if f >= 0.85 { GREEN } else if f >= 0.6 { YELLOW } else { ORANGE };
+                ui.add(egui::ProgressBar::new(f).desired_width(170.0).fill(c).text(format!("{} of {}", cov.count(), cov.total())));
+            });
+        });
+        ui.add_space(4.0);
+        // the checklist: picture thirds as a small grid, then angles and distances
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Positions").weak());
+                egui::Grid::new("cells").spacing([6.0, 6.0]).show(ui, |ui| {
+                    for r in 0..3 {
+                        for c in 0..3 {
+                            mark(ui, cov.has(Target::Cell(r, c)), GREEN);
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+            ui.add_space(16.0);
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Angles and distances").weak());
+                for t in TARGETS.iter().filter(|t| !matches!(t, Target::Cell(..))) {
+                    let done = cov.has(*t);
+                    ui.horizontal(|ui| {
+                        mark(ui, done, GREEN);
+                        ui.label(RichText::new(t.label()).color(if done { GREEN } else { Color32::GRAY }));
+                    });
+                }
+            });
+        });
+        ui.add_space(6.0);
+        form(ui, "capture_ctl", SIDE_LABEL_W, |ui| {
             row(ui, "Capture", |ui| {
                 let mut auto = sh.calib.auto;
-                if ui.checkbox(&mut auto, "Automatic").changed() {
+                if ui.checkbox(&mut auto, "Automatic").on_hover_text("Capture by itself whenever the board is held still at a new place").changed() {
                     app.send(Cmd::CalibSetAuto(auto));
                 }
                 if ui.button("Capture now").clicked() {
@@ -155,7 +348,7 @@ fn steps(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
                 }
             });
             row(ui, "", |ui| {
-                if ui.button("Undo last").clicked() {
+                if ui.button("Undo last").on_hover_text("Remove the last pose, e.g. if the board moved or bent").clicked() {
                     app.send(Cmd::CalibUndo);
                 }
                 if ui.button("Clear all").clicked() {
@@ -163,16 +356,33 @@ fn steps(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
                 }
             });
         });
-        hint(ui, "Blue outlines on the left image show where you have captured. Fill the corners too: that is where lens distortion is strongest.");
-    });
+    }
+}
 
-    card(ui, "3.  Calibrate", |ui| {
+fn step3(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
+    {
+        let n = sh.calib.captures;
+        if sh.calib.result.is_none() {
+            you(ui, &if n < MIN_POSES {
+                format!("Capture at least {MIN_POSES} poses first (have {n}); about {GOAL_POSES} covering the checklist gives the best result.")
+            } else {
+                "Press Run calibration when the checklist is mostly green.".to_string()
+            });
+            the_app(ui, "Works out each lens's focal length, centre and distortion, and exactly where the right lens sits relative to the left. It then grades the result.");
+        }
+        ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.add_enabled_ui(sh.calib.captures >= 8 && !sh.calib.running, |ui| {
-                if ui.button(RichText::new("Run calibration").strong()).clicked() {
+            ui.add_enabled_ui(n >= MIN_POSES && !sh.calib.running, |ui| {
+                let label = if sh.calib.result.is_some() { "Run again" } else { "Run calibration" };
+                if ui.button(RichText::new(label).strong()).clicked() {
                     app.send(Cmd::CalibRun);
                 }
             });
+            if sh.calib.result.is_some()
+                && ui.button("Add more poses").on_hover_text("Go back to step 2, keeping the poses you have").clicked()
+            {
+                app.send(Cmd::CalibAddMore);
+            }
             if sh.calib.running {
                 ui.spinner();
                 ui.label("Solving...");
@@ -183,44 +393,105 @@ fn steps(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
         }
         let Some(o) = &sh.calib.result else { return };
         let c = &o.calib;
-        let good = |v: f64| if v < 0.3 { Color32::from_rgb(90, 230, 120) } else if v < 0.6 { Color32::YELLOW } else { Color32::from_rgb(255, 110, 90) };
-        ui.add_space(6.0);
-        form(ui, "calres", SIDE_LABEL_W, |ui| {
-            row(ui, "Reprojection error", |ui| {
-                ui.label(RichText::new(format!("{:.3} px", c.rms)).strong().color(good(c.rms)));
-                ui.label(RichText::new(format!("L {:.3} / R {:.3}", c.rms_left, c.rms_right)).weak());
-            });
-            row(ui, "Lens spacing", |ui| ui.label(format!("{:.2} mm", c.baseline_mm())));
-            row(ui, "Focal length L / R", |ui| ui.label(format!("{:.1} / {:.1} px", c.left.f(), c.right.f())));
-            let hfov = 2.0 * (c.width as f64 / 2.0 / c.left.fx).atan().to_degrees();
-            row(ui, "Field of view", |ui| ui.label(format!("{hfov:.1}°")));
-            row(ui, "Principal point L", |ui| ui.label(format!("{:.1}, {:.1}", c.left.cx, c.left.cy)));
-            row(ui, "Distortion k1, k2 L", |ui| ui.label(format!("{:.4}, {:.4}", c.left.dist[0], c.left.dist[1])));
-            row(ui, "Poses used", |ui| ui.label(format!("{} of {}", c.views, o.per_view_rms.len())));
-        });
-        ui.add_space(6.0);
-        ui.label(RichText::new("Error per pose").weak());
-        let maxv = o.per_view_rms.iter().copied().filter(|v| v.is_finite()).fold(0.5, f64::max);
-        for (k, v) in o.per_view_rms.iter().enumerate() {
+        if let Some(a) = &o.assessment {
+            ui.add_space(8.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("{:>2}", k + 1)).monospace());
-                if v.is_finite() {
-                    let w = ui.available_width();
-                    ui.add(egui::ProgressBar::new((v / maxv) as f32).desired_width(w).fill(good(*v)).text(format!("{v:.2} px")));
-                } else {
-                    ui.label(RichText::new("dropped (outlier)").weak());
-                }
+                ui.label(RichText::new("Grade:").size(18.0));
+                ui.label(RichText::new(a.grade.name()).size(22.0).strong().color(grade_colour(a.grade)));
             });
+            wrapped(ui, a.grade.meaning());
+            ui.add_space(4.0);
+            for (g, t) in &a.checks {
+                grade_line(ui, *g, t);
+            }
         }
         for w in &o.warnings {
-            ui.add(egui::Label::new(RichText::new(format!("Warning: {w}")).color(Color32::from_rgb(255, 190, 90))).wrap());
+            ui.add(egui::Label::new(RichText::new(format!("Warning: {w}")).color(ORANGE)).wrap());
         }
-        ui.add_space(8.0);
-        if ui.button(RichText::new("Save calibration").strong().size(16.0)).clicked() {
-            app.send(Cmd::CalibSave);
-        }
-        hint(ui, format!("Saved to {}", settings::calibration_path().display()));
-    });
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new("Details").id_salt("calib_details").show(ui, |ui| {
+            form(ui, "calres", SIDE_LABEL_W, |ui| {
+                row(ui, "Reprojection error", |ui| ui.label(format!("{:.3} px  (L {:.3} / R {:.3})", c.rms, c.rms_left, c.rms_right)));
+                row(ui, "Lens spacing", |ui| ui.label(format!("{:.2} mm", c.baseline_mm())));
+                row(ui, "Focal length L / R", |ui| ui.label(format!("{:.1} / {:.1} px", c.left.f(), c.right.f())));
+                let hfov = 2.0 * (c.width as f64 / 2.0 / c.left.fx).atan().to_degrees();
+                row(ui, "Field of view", |ui| ui.label(format!("{hfov:.1}°")));
+                row(ui, "Principal point L", |ui| ui.label(format!("{:.1}, {:.1}", c.left.cx, c.left.cy)));
+                row(ui, "Principal point R", |ui| ui.label(format!("{:.1}, {:.1}", c.right.cx, c.right.cy)));
+                row(ui, "Distortion k1, k2 L", |ui| ui.label(format!("{:.4}, {:.4}", c.left.dist[0], c.left.dist[1])));
+                row(ui, "Poses used", |ui| ui.label(format!("{} of {}", c.views, o.per_view_rms.len())));
+            });
+            ui.add_space(6.0);
+            ui.label(RichText::new("Error per pose").weak());
+            let good = |v: f64| if v < 0.3 { GREEN } else if v < 0.6 { YELLOW } else { RED };
+            let maxv = o.per_view_rms.iter().copied().filter(|v| v.is_finite()).fold(0.5, f64::max);
+            for (k, v) in o.per_view_rms.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{:>2}", k + 1)).monospace());
+                    if v.is_finite() {
+                        let w = ui.available_width();
+                        ui.add(egui::ProgressBar::new((v / maxv) as f32).desired_width(w).fill(good(*v)).text(format!("{v:.2} px")));
+                    } else {
+                        ui.label(RichText::new("dropped (outlier)").weak());
+                    }
+                });
+            }
+        });
+    }
+}
 
-    card(ui, "", |ui| hint(ui, &sh.calibration_summary));
+fn step4(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
+    {
+        you(ui, "Hold the board anywhere in view of both lenses (a new position is best) and watch the live check, then save.");
+        the_app(ui, "Measures the board with the calibration: the left and right sight lines to each corner should meet, and the squares should come out at their printed size. This uses views the solver never saw, so it shows how well the calibration really describes the camera.");
+        ui.add_space(6.0);
+        match &sh.calib.live {
+            Some(l) => {
+                let g = l.grade();
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Live check:").size(16.0));
+                    ui.label(RichText::new(g.name()).size(18.0).strong().color(grade_colour(g)));
+                    ui.label(RichText::new(format!("({})", sh.calib.live_of)).weak());
+                });
+                let sq = app.settings.board.square_mm;
+                grade_line(
+                    ui,
+                    if l.ray_gap_mm < 0.5 { Grade::Excellent } else if l.ray_gap_mm < 1.0 { Grade::Good } else if l.ray_gap_mm < 2.5 { Grade::Usable } else { Grade::Poor },
+                    &format!("Sight lines meet within {:.2} mm (under 0.5 is excellent).", l.ray_gap_mm),
+                );
+                let e = l.scale_err.abs();
+                grade_line(
+                    ui,
+                    if e < 0.01 { Grade::Excellent } else if e < 0.02 { Grade::Good } else if e < 0.05 { Grade::Usable } else { Grade::Poor },
+                    &format!("Squares measure {:.2} mm (printed {sq:.2}), {:+.1} %.", sq * (1.0 + l.scale_err), l.scale_err * 100.0),
+                );
+                let seen = sh.calib.detected.iter().all(|d| d.is_some());
+                hint(
+                    ui,
+                    if seen {
+                        format!("Board {:.0} cm from the camera.", l.distance_mm / 10.0)
+                    } else {
+                        format!("Last measurement, with the board {:.0} cm away: it is out of view now.", l.distance_mm / 10.0)
+                    },
+                );
+            }
+            None => {
+                hint(ui, "Hold the board in view of both lenses to see the live check.");
+            }
+        }
+        if sh.calib.result.is_some() {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!sh.calib.saved, |ui| {
+                    if ui.button(RichText::new("Save calibration").strong().size(16.0)).clicked() {
+                        app.send(Cmd::CalibSave);
+                    }
+                });
+                if sh.calib.saved {
+                    ui.label(RichText::new("Saved and in use").color(GREEN));
+                }
+            });
+            hint(ui, format!("Saved to {}", settings::calibration_path().display()));
+        }
+    }
 }

@@ -2,6 +2,7 @@
 
 pub mod board;
 pub mod detect;
+pub mod guide;
 pub mod solve;
 
 pub use board::BoardSpec;

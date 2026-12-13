@@ -151,7 +151,7 @@ Settings, calibration and the log are kept in `%APPDATA%\StereoHeadTracker`.
 
 | | |
 |---|---|
-| `cargo test --release --lib` | Unit tests: geometry, LM, checkerboard detector, stereo calibration recovery, pose jitter, UDP packet, curves, game key table, update check (version comparison, GitHub answers with the network mocked, install detection) |
+| `cargo test --release --lib` | Unit tests: geometry, LM, checkerboard detector, stereo calibration recovery, calibration guidance, grading and live check, lens order and offset, pose jitter, UDP packet, curves, game key table, update check (version comparison, GitHub answers with the network mocked, install detection) |
 | `cargo test --release --manifest-path game-dlls/Cargo.toml` | NPClient signature and encryption round trip |
 | `cargo run --release --bin make_testdata` | Renders a synthetic stereo board sequence and a 3D face sequence with ground truth into `testdata/synthetic` |
 | `cargo run --release --bin e2e_test` | Headless end to end test: calibration wizard, then tracking, then UDP. Writes [docs/reports/e2e_synthetic.md](../docs/reports/e2e_synthetic.md) |

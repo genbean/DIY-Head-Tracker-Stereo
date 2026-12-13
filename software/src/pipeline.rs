@@ -4,6 +4,7 @@
 //! window is minimised.
 
 use crate::align::{lens_offset, LensOffset, Patch};
+use crate::calib::guide::{self, assess, guidance, live_check, Assessment, Coverage, GuideKind, LiveBoard, LiveCheck, PoseTags};
 use crate::calib::{self, BoardSpec, Corners, DistModel, StereoCalibration};
 use crate::capture::{CameraControl, GrayImage};
 use crate::face::{regions, FaceTracker, Provider};
@@ -38,6 +39,8 @@ pub enum Cmd {
     CalibUndo,
     CalibClear,
     CalibSetAuto(bool),
+    /// Put the solved result aside and go back to capturing (keeps the poses).
+    CalibAddMore,
     CalibRun,
     CalibSave,
     ReloadCalibration,
@@ -112,6 +115,8 @@ pub struct CalibOutcome {
     pub warnings: Vec<String>,
     /// The captures were the wrong way round and were solved again swapped.
     pub swapped: bool,
+    /// How good it is, and what limits it.
+    pub assessment: Option<Assessment>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -126,8 +131,18 @@ pub struct CalibState {
     pub coverage: Vec<[[f64; 2]; 4]>,
     pub running: bool,
     pub result: Option<CalibOutcome>,
+    /// The result has been saved and tracking uses it.
+    pub saved: bool,
     pub message: String,
     pub detect_ms: f64,
+    /// What the user should do right now, and what kind of instruction it is.
+    pub guide: String,
+    pub guide_kind: Option<GuideKind>,
+    /// Positions and angles the captured poses cover.
+    pub targets: Coverage,
+    /// Live accuracy check of the calibration in use (smoothed), and which one it is.
+    pub live: Option<LiveCheck>,
+    pub live_of: String,
 }
 
 /// State of the TrackIR / freetrack output.
@@ -300,7 +315,7 @@ fn solve_calibration(
             calib.rms
         ));
     }
-    Ok(CalibOutcome { calib, per_view_rms: res.per_view_rms, warnings, swapped })
+    Ok(CalibOutcome { calib, per_view_rms: res.per_view_rms, warnings, swapped, assessment: None })
 }
 
 fn ema(old: f64, new: f64) -> f64 {
@@ -354,6 +369,8 @@ struct Worker {
     t0: Instant,
     // calibration capture
     captures: Vec<(Corners, Corners)>,
+    /// Where each capture is in the picture (for coverage).
+    capture_tags: Vec<PoseTags>,
     capture_size: (u32, u32),
     prev_corners: Option<(Corners, Corners)>,
     still_since: Option<Instant>,
@@ -410,6 +427,7 @@ impl Worker {
             hotkey_seen: crate::hotkey::presses(),
             t0: Instant::now(),
             captures: Vec::new(),
+            capture_tags: Vec::new(),
             capture_size: (0, 0),
             prev_corners: None,
             still_since: None,
@@ -538,19 +556,33 @@ impl Worker {
             Cmd::CalibCapture => self.capture_now = true,
             Cmd::CalibUndo => {
                 self.captures.pop();
+                self.capture_tags.pop();
+                let targets = Coverage::of(&self.capture_tags);
                 let mut sh = self.sh();
                 sh.calib.coverage.pop();
                 sh.calib.captures = self.captures.len();
+                sh.calib.targets = targets;
+                sh.calib.message = "Removed the last pose.".into();
             }
             Cmd::CalibClear => {
                 self.captures.clear();
+                self.capture_tags.clear();
                 let mut sh = self.sh();
                 sh.calib.coverage.clear();
                 sh.calib.captures = 0;
+                sh.calib.targets = Coverage::of(&[]);
                 sh.calib.result = None;
+                sh.calib.saved = false;
                 sh.calib.message.clear();
             }
             Cmd::CalibSetAuto(a) => self.sh().calib.auto = a,
+            Cmd::CalibAddMore => {
+                let mut sh = self.sh();
+                sh.calib.result = None;
+                sh.calib.saved = false;
+                sh.calib.live = None;
+                sh.calib.message = "Add poses where the checklist is still empty, then run the calibration again.".into();
+            }
             Cmd::CalibRun => self.run_calibration(),
             Cmd::CalibSave => self.save_calibration(),
             Cmd::ReloadCalibration => {
@@ -997,8 +1029,11 @@ impl Worker {
         });
         let detect_ms = t0.elapsed().as_secs_f64() * 1e3;
         let w = f.left.width as f64;
+        let (iw, ih) = (f.left.width, f.left.height);
         let mut still = 0.0;
         let mut captured = false;
+        let mut novel_now = false;
+        let mut live_tags = None;
         if let (Some(a), Some(b)) = (&dl, &dr) {
             let moved = self.prev_corners.as_ref().map(|(pa, pb)| {
                 pa.iter()
@@ -1019,12 +1054,20 @@ impl Worker {
                 let d = board_descriptor(c, &spec, w);
                 desc.iter().zip(&d).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt() > 0.08
             });
-            let auto = self.sh().calib.auto;
+            novel_now = novel;
+            let t = guide::tags(a, &spec, iw, ih);
+            live_tags = Some(t);
+            // once solved, the board in view is for the live check: capture only on request
+            let auto = {
+                let sh = self.sh();
+                sh.calib.auto && sh.calib.result.is_none()
+            };
             if self.capture_now || (auto && still >= 1.0 && novel) {
                 self.capture_now = false;
-                if self.captures.is_empty() || self.capture_size == (f.left.width, f.left.height) {
-                    self.capture_size = (f.left.width, f.left.height);
+                if self.captures.is_empty() || self.capture_size == (iw, ih) {
+                    self.capture_size = (iw, ih);
                     self.captures.push((a.clone(), b.clone()));
+                    self.capture_tags.push(t);
                     captured = true;
                     self.still_since = None;
                 }
@@ -1038,7 +1081,26 @@ impl Worker {
                 self.sh().calib.message = "Capture needs the whole board visible in both lenses.".into();
             }
         }
+        // live accuracy check of the calibration that would be used: a new unsaved result first,
+        // then whatever tracking uses now (the saved file, or the uncalibrated guess)
+        let pending = {
+            let sh = self.sh();
+            sh.calib.result.as_ref().filter(|_| !sh.calib.saved).map(|o| o.calib.clone())
+        };
+        let (rig, live_of) = match pending {
+            Some(c) if calibration_fits(&c, iw, ih) => (Some(Rig::new(&c.scaled(iw, ih))), "the new calibration (not saved yet)"),
+            _ => match &self.calib {
+                Some(c) if c.nominal => (self.rig.clone(), "the uncalibrated guess"),
+                Some(_) => (self.rig.clone(), "the saved calibration"),
+                None => (None, ""),
+            },
+        };
+        let check = match (&rig, &dl, &dr) {
+            (Some(r), Some(a), Some(b)) => live_check(r, &spec, a, b),
+            _ => None,
+        };
         let n = self.captures.len();
+        let targets = Coverage::of(&self.capture_tags);
         let mut sh = self.sh();
         if captured {
             let c = &self.captures[n - 1].0;
@@ -1047,6 +1109,25 @@ impl Worker {
             sh.calib.last_capture = Some(Instant::now());
             sh.calib.message = format!("Captured pose {n}.");
         }
+        let just = sh.calib.last_capture.is_some_and(|t| t.elapsed().as_secs_f64() < 1.5);
+        let live = LiveBoard { seen: [dl.is_some(), dr.is_some()], tags: live_tags, still, novel: novel_now, just_captured: just };
+        let (kind, text) = guidance(&live, n, sh.calib.auto, &targets);
+        sh.calib.guide_kind = Some(kind);
+        sh.calib.guide = text;
+        sh.calib.targets = targets;
+        sh.calib.live = match (check, sh.calib.live) {
+            // smooth the numbers so they are readable; start afresh when the board reappears
+            (Some(c), Some(o)) if sh.calib.live_of == live_of => Some(LiveCheck {
+                ray_gap_mm: o.ray_gap_mm + 0.2 * (c.ray_gap_mm - o.ray_gap_mm),
+                scale_err: o.scale_err + 0.2 * (c.scale_err - o.scale_err),
+                distance_mm: c.distance_mm,
+            }),
+            (Some(c), _) => Some(c),
+            // board out of view: keep the last measurement of the same calibration on show
+            (None, o) if sh.calib.live_of == live_of => o,
+            (None, _) => None,
+        };
+        sh.calib.live_of = live_of.into();
         sh.calib.captures = n;
         sh.calib.detected = [dl, dr];
         sh.calib.still = still;
@@ -1071,7 +1152,10 @@ impl Worker {
         {
             let mut sh = self.sh();
             sh.calib.running = true;
-            sh.calib.message = "Calibrating...".into();
+            sh.calib.message = format!(
+                "Calibrating: working out each lens's focal length, centre and distortion, and exactly where the right lens sits relative to the left, from {} poses. This takes a few seconds.",
+                self.captures.len()
+            );
         }
         std::thread::spawn(move || {
             let _ = tx.send(solve_calibration(spec, &left, &right, (w, h), nominal_b));
@@ -1088,7 +1172,7 @@ impl Worker {
         self.calib_rx = None;
         self.sh().calib.running = false;
         match r {
-            Ok(o) => {
+            Ok(mut o) => {
                 log(format!(
                     "calibration: rms {:.3} (L {:.3} R {:.3}) baseline {:.2} mm, {} of {} poses{}",
                     o.calib.rms,
@@ -1099,22 +1183,29 @@ impl Worker {
                     o.per_view_rms.len(),
                     if o.swapped { ", lens halves swapped" } else { "" }
                 ));
-                let mut msg = "Done. Check the numbers below, then Save.".to_string();
+                let mut msg = "Done. The grade and checks are below; hold the board up to see the live check, then save.".to_string();
                 if o.swapped {
                     // the solution is for exchanged halves: make the live image and the captures match it
                     for c in &mut self.captures {
                         std::mem::swap(&mut c.0, &mut c.1);
                     }
                     let spec = self.settings.board;
+                    let (w, h) = self.capture_size;
+                    self.capture_tags = self.captures.iter().map(|(c, _)| guide::tags(c, &spec, w, h)).collect();
                     let ids = [0, spec.cols - 1, spec.corner_count() - 1, (spec.rows - 1) * spec.cols];
                     let coverage = self.captures.iter().map(|(c, _)| std::array::from_fn(|k| c[ids[k]])).collect();
                     self.sh().calib.coverage = coverage;
                     self.swap_lens_order("calibration found the right lens on the left");
                     msg = format!("The camera sends the lens images the other way round, so the app has swapped them. {msg}");
                 }
+                let targets = Coverage::of(&self.capture_tags);
+                o.assessment = Some(assess(&o.calib, o.per_view_rms.len(), &targets, self.settings.nominal_baseline_mm));
                 let mut sh = self.sh();
                 sh.calib.message = msg;
+                sh.calib.targets = targets;
                 sh.calib.result = Some(o);
+                sh.calib.saved = false;
+                sh.calib.live = None;
             }
             Err(e) => {
                 log(format!("calibration failed: {e:#}"));
@@ -1143,7 +1234,10 @@ impl Worker {
                 self.calib_file = Some(o.calib);
                 self.calib = None;
                 self.model = None;
-                self.sh().calib.message = format!("Saved to {}", settings::calibration_path().display());
+                let mut sh = self.sh();
+                sh.calib.saved = true;
+                sh.calib.message =
+                    "Saved. Tracking uses this calibration from now on. Go to the Tracking tab, look at the screen and press Recenter.".into();
             }
             Err(e) => self.sh().calib.message = format!("Saving failed: {e:#}"),
         }

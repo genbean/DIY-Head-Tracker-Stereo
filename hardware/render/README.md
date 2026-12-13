@@ -21,7 +21,8 @@ Views: `assembled_front`, `assembled_back`, `exploded`, `pod_exploded`, `inside`
 Requirements:
 - OpenSCAD 2021.01 or later;
 - KiCad 9 (found the same way as in [led-board](../led-board/README.md), or set `KICAD_DIR`);
-- Blender 4.x (Cycles; uses an NVIDIA or AMD GPU if there is one, otherwise the CPU);
+- Blender 4.x (Cycles; uses an NVIDIA or AMD GPU if there is one, otherwise the CPU). The Windows installer
+  doesn't put it on PATH: run it as `"C:/Program Files/Blender Foundation/Blender 4.3/blender.exe"`;
 - Python 3 with Pillow.
 
 `build/` is not kept in git.

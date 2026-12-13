@@ -10,7 +10,7 @@ mod tracker;
 
 pub use detector::{Detection, FaceDetector};
 pub use landmarker::{FaceLandmarker, LandmarkResult, NUM_LANDMARKS};
-pub use tracker::{FaceTracker, Timing};
+pub use tracker::{settle_roi, FaceTracker, Timing, DEFAULT_KEEP_THRESHOLD, DEFAULT_ROI_DEADZONE};
 
 use anyhow::{anyhow, Result};
 use ort::environment::Environment;

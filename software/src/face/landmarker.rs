@@ -1,6 +1,6 @@
 use super::{make_session, regions, sigmoid, Provider};
 use crate::capture::GrayImage;
-use crate::imgproc::{crop_to_nchw, RotatedRect};
+use crate::imgproc::{crop_to_nchw, stretch_contrast, RotatedRect};
 use anyhow::{Context, Result};
 use ort::session::Session;
 use ort::value::TensorRef;
@@ -53,6 +53,8 @@ impl LandmarkResult {
 pub struct FaceLandmarker {
     session: Session,
     input: Vec<f32>,
+    /// Stretch each crop's contrast before the model sees it (`imgproc::stretch_contrast`).
+    pub stretch: bool,
 }
 
 impl FaceLandmarker {
@@ -60,6 +62,7 @@ impl FaceLandmarker {
         Ok(FaceLandmarker {
             session: make_session(model, provider).with_context(|| format!("loading {}", model.display()))?,
             input: Vec::new(),
+            stretch: true,
         })
     }
 
@@ -73,6 +76,9 @@ impl FaceLandmarker {
         self.input.resize(b * per, 0.0);
         for (k, (img, roi)) in jobs.iter().enumerate() {
             crop_to_nchw(img, roi, N, 1.0 / 255.0, 0.0, &mut self.input[k * per..(k + 1) * per]);
+            if self.stretch {
+                stretch_contrast(&mut self.input[k * per..(k + 1) * per], N);
+            }
         }
         let t = TensorRef::from_array_view(([b, 3, N, N], &self.input[..]))?;
         let out = self.session.run(ort::inputs!["input" => t])?;

@@ -12,14 +12,27 @@ All commands below run from this `software` folder.
 1. **Capture** (Media Foundation): the camera's side-by-side mode is picked automatically, and only the latest frame is kept.
 2. **Face landmarks:** MediaPipe face detector plus the 478-point Face Landmarker, run through ONNX Runtime
    (`ort`) on DirectML, falling back to CPU. Each lens is processed separately. The models and their licences
-   are in [models/](models/README.md).
+   are in [models/](models/README.md). Each face crop's contrast is stretched before the landmark model,
+   so a face left dark by a bright room still reads well. A face being followed is kept down to a
+   face score of 0.1 (MediaPipe drops it at 0.5, which happens well before its landmarks become unusable when
+   the head turns, looks down or comes close); the pose fit decides instead, and after half a second of
+   landmarks that don't fit, the face is searched for afresh ([src/face/tracker.rs](src/face/tracker.rs)).
 3. **Rigid points only:** eye corners, nose bridge and tip, cheekbones, lower forehead. The mouth, jaw, brows
    and eyelids are never used. Ten of the points are refined with stereo patch alignment ([src/align.rs](src/align.rs)).
-4. **Reference model:** Recenter averages about 45 frames of triangulated points into a head model. The pivot
-   is 95 mm behind the face.
+4. **Reference model:** Recenter averages about 45 frames of triangulated points into a head model, skipping
+   frames where the eyes are closing. The pivot is 95 mm behind the face. The model can also pick up more
+   points while tracking (`TrackOptions::grow_model`, `regions::EXTRA`). That is off: on real clips it never
+   kept the face any longer, because the face model rather than the solver loses the face, and it added jitter.
 5. **Pose:** robust Gauss–Newton on the reprojection error in **both** lenses, using the calibrated intrinsics
    and the measured baseline (not naive triangulate + Kabsch, which is about 10× noisier; see
-   [the accuracy comparison](../docs/reports/accuracy_comparison.md)).
+   [the accuracy comparison](../docs/reports/accuracy_comparison.md)). All of steps 3–5 are in
+   [src/track.rs](src/track.rs), which the app and `track_lab` share:
+   - **Blinks:** a blink moves the whole upper face mesh about 1 px, which jolted y, z, pitch and roll. When
+     the eyes shut quickly from open, the pose is held until they reopen ([src/blink.rs](src/blink.rs)). Eyes
+     narrowed for longer (looking down, squinting) only leave the eye corners out of the solve.
+   - **One lens:** if one lens loses the face, the pose comes from the other, keeping the last two-lens distance.
+   - The fit check allows larger pixel errors when the face is near (7 mm on the face, at least 8 px).
+   - When tracking is lost, the Tracking tab and the log say why (which lens, its face score, or the fit).
 6. **One-Euro filter** on each axis, then the **response curves** (Curves tab: a monotone cubic through the
    points you place, mirrored for negative input unless set asymmetric).
 7. **Game output**, below.
@@ -225,6 +238,8 @@ Settings, calibration and the log are kept in `%APPDATA%\StereoHeadTracker`.
 | `game_client_test [game id] [--secs=N]` | The same against a running Stereo Head Tracker |
 | `game_client_test --self --update-list` | Fetches and accepts opentrack's game list, then acts as an encrypted game that only that list knows |
 | `pose_check FRAMES_DIR (CAL.json \| --nominal) [--truth csv] [--quiet]` | Offline pose check on recorded frame pairs. `--nominal` uses the uncalibrated rig plus the measured lens offset, as the app does |
+| `record_clip NAME [--seconds S]` | Records a clip from the camera into `testdata/real/NAME` (gitignored), with a beep at the start and the end |
+| `track_lab CAL.json MODEL_CLIP CLIP... [--csv DIR] [--losses]` | Replays recorded clips through the app's tracker, before and after the tracking changes: how much is tracked, why it is lost, the head's range, blink spikes and jitter. See [the real-clip report](../docs/reports/real_tracking.md) |
 | `landmark_test` | Runs the landmark stage on recorded, synthetic or live (`--camera --save-frames`) frames; writes a report under `docs/reports/landmark_test` |
 | `camprobe` | Lists the cameras' modes and controls into `docs/reports/camera_modes.md`. Then it benchmarks the stereo modes (fps, frame intervals, decode) and checks lens order and vertical offset. `--sweep` adds an exposure table; `--record N --record-dir DIR` saves N frame pairs |
 | `make_boards OUT_DIR` | Writes the printable A4 and Letter PDFs and a 300 dpi PNG checkerboard |
@@ -238,7 +253,8 @@ Real SVPRO camera ([real camera report](../docs/reports/real_camera_test.md)):
 - Auto exposure is the default. Exposure −3 is the longest manual value that keeps 120 fps.
 - The right lens sits 32 px lower than the left. Before calibration the app measures this and allows for it.
 - The lens order is checked and swapped automatically, at start and during calibration.
-- Face tracking and calibration with the real camera are not tested yet.
+- Calibrated with the real camera (0.19 px RMS). Tracking was tested on recorded clips of a real face
+  (blinks, turning, looking down and up, leaning in): [real-clip report](../docs/reports/real_tracking.md).
 
 On synthetic data (see the e2e report):
 - Calibration: 0.115 px RMS; baseline within 0.03 mm.

@@ -623,7 +623,7 @@ fn main() -> eframe::Result {
     log(format!("{APP_NAME} {} starting; data in {}", env!("CARGO_PKG_VERSION"), settings::app_data_dir().display()));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(APP_NAME)
+            .with_title(format!("{APP_NAME} {}", env!("CARGO_PKG_VERSION")))
             .with_inner_size([1360.0, 900.0])
             .with_min_inner_size([900.0, 600.0])
             .with_icon(icon()),

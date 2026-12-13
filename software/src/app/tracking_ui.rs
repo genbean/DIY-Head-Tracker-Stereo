@@ -73,7 +73,12 @@ fn central(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
     });
     ui.add_space(4.0);
     if sh.track.lost && sh.track.have_model {
-        ui.label(RichText::new("Face lost - holding the last pose").color(Color32::from_rgb(255, 90, 90)).strong());
+        let why = if sh.track.lost_reason.is_empty() { String::new() } else { format!(": {}", sh.track.lost_reason) };
+        ui.label(RichText::new(format!("Face lost - holding the last pose{why}")).color(Color32::from_rgb(255, 90, 90)).strong());
+    } else if sh.track.held {
+        ui.label(RichText::new("Blink - holding the pose").weak());
+    } else if sh.track.one_lens {
+        ui.label(RichText::new("Tracking from one lens (the other has lost the face): distance held").color(Color32::from_rgb(255, 200, 90)));
     }
 
     // graphs
@@ -150,8 +155,8 @@ fn side_panel(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
             if sh.track.have_model {
                 row(ui, "Pose points", |ui| {
                     ui.label(format!("{} of {} used", sh.track.inliers, 2 * sh.track.model_points)).on_hover_text(format!(
-                        "The head model has {} points, seen in both lenses; points that disagree with the pose are ignored",
-                        sh.track.model_points
+                        "The head model has {} points ({} picked up while tracking), seen in both lenses; points that disagree with the pose are ignored",
+                        sh.track.model_points, sh.track.grown
                     ))
                 });
                 row(ui, "Pose error", |ui| ui.label(format!("{:.2} px RMS", sh.track.rms_px)));

@@ -1,4 +1,5 @@
 pub mod align;
+pub mod blink;
 pub mod calib;
 pub mod capture;
 pub mod face;
@@ -18,4 +19,5 @@ pub mod pipeline;
 pub mod posview;
 pub mod settings;
 pub mod source;
+pub mod track;
 pub mod update;

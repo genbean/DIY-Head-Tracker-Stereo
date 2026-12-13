@@ -29,6 +29,15 @@ impl Rig {
         Rig { left: c.left, right: c.right, right_from_left: rl, right_centre: rl.inverse().t }
     }
 
+    /// Centre of lens `v` (0 = left, 1 = right) in the left camera frame.
+    pub fn centre(&self, v: usize) -> Vector3<f64> {
+        if v == 0 {
+            Vector3::zeros()
+        } else {
+            self.right_centre
+        }
+    }
+
     /// Triangulate one point from pixel observations; returns (point in left frame, ray gap mm).
     pub fn triangulate(&self, pl: [f64; 2], pr: [f64; 2]) -> Option<(Vector3<f64>, f64)> {
         let (xl, yl) = self.left.undistort(pl[0], pl[1]);

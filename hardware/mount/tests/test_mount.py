@@ -108,6 +108,8 @@ def test_camera_fits_guards():
     assert abs(c["proud"] - 0.165 * 25.4) < 0.01 and abs(c["reach"] - 0.935 * 25.4) < 0.01, c
     assert c["lap"] >= 0.8 and c["glass_clear"] > 0, c
     assert c["press_in"] <= 0.160 * 25.4 - 0.3, c
+    # the end pressers stop 0.45 short of the board (0.4 shorter than first printed); the middle one is 0.25" square
+    assert abs(c["press_gap"] - 0.45) < 0.01 and abs(c["nub_w"] - 6.35) < 0.01 and abs(c["nub_h"] - 6.35) < 0.01, c
     assert c["ind_inset"] > 0.3 and abs(c["dome"] - 2.45) < 0.01, c
 
 

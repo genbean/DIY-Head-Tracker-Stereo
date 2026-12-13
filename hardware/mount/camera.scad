@@ -22,8 +22,8 @@
 //   pin       : the right pivot: a round pin glued into the pod, turning in the cheek's round hole. It is a
 //               separate part because the pod could not get a moulded stub into a closed hole in a one-piece
 //               yoke. Prints head down.
-//   cover     : back plate, four M2 x 8 countersunk screws. Its joint with the case is square-edged. Two pressers on its inside push the board
-//               forward by its part-free ends, so the bezels bear on the guards' lips and the board needs no mounting holes (set `holes` if yours has
+//   cover     : back plate, four M2 x 8 countersunk screws. Its joint with the case is square-edged. Three pressers on its inside push the board
+//               forward, by its part-free ends and a clear square at its bottom middle, so the bezels bear on the guards' lips and the board needs no mounting holes (set `holes` if yours has
 //               them and you want standoffs as well). The USB cable snaps into a groove in its bottom edge,
 //               right of the kickstand lugs, so it drapes clear of them. Outer face down.
 //
@@ -32,7 +32,7 @@
 // the LED board's "USB IN" pads. A short 4-wire flat cable goes back the same way, at the other side, from
 // the LED board's "TO CAMERA" pads to the four through-holes behind the camera's USB-C socket (5V, D-, D+,
 // GND); the socket stays empty. Use a USB 2.0 cable (a cut-down USB-A cable will do) and keep D+ and D-
-// twisted right up to the board. The socket's edge goes at the bottom; if the picture comes out upside
+// twisted right up to the board. The socket's edge goes at the top; if the picture comes out upside
 // down, rotate it 180 deg in the tracker (that also swaps left and right).
 //
 // Lenses: fixed in their holders. Each holder is a slim barrel from the board with a wide bezel at its front;
@@ -117,7 +117,8 @@ board_gap  = 0.4;    // board edge to wall
 /* ---- USB: cable soldered to the four through-holes behind the (unused) USB-C socket ---- */
 usb_x      = 0;      // socket and pads, centre along the board
 sock_h     = 3.2;    // socket height above the board's front face (ghost only)
-pads_z     = 4.5;    // pad row above the board's bottom edge (ghost and cable route)
+pads_z     = board_h - 4.5;   // pad row above the board's bottom edge (ghost only): the socket and its
+                     // through-holes are at the top edge, which leaves the bottom middle clear for a presser
 cable_d    = 4.0;    // cable outside diameter; the groove's throat is 0.8 narrower so it snaps in
 cable_x    = 16;     // groove in the cover's bottom edge: right of the kickstand lugs, so the cable drapes clear
 
@@ -159,9 +160,10 @@ plunger_flange_t = 0.8;   // inside, in a pocket in the wall's underside: keeps 
 plunger_flange = [6, 3.4];   // flange, along x and y: wide along the pod; it reaches forward only to the
                      // board's back face, so the board's top edge can't stop it
 // wires under the camera board's bottom edge (scad x ranges): the USB cable's four wires go to the board's
-// "USB IN" pads, the flat cable from its "TO CAMERA" pads to the camera's
-usb_wires_x = [2.54 - 0.8, 10.16 + 0.8];
-flat_x     = [-10.16 - 0.8, -2.54 + 0.8];
+// "USB IN" pads, the flat cable from its "TO CAMERA" pads to the camera's. Both pass the bottom edge either
+// side of the cover's middle presser (0.25" wide), so it doesn't pinch them.
+usb_wires_x = [4.0, 4.0 + 7.62 + 1.6];
+flat_x     = [-4.0 - 7.62 - 1.6, -4.0];
 usb_wire_d = 1.1;
 flat_t     = 1.0;
 
@@ -177,6 +179,10 @@ tongue_d = 1.5;      // cover's locating rim, into the case opening
 fit     = 0.2;       // locating clearance per side
 presser_w = 3;       // cover pressers: on the board's back at its two ends, inside press_zone
 presser_in = 2;      // presser centre, in from each board end
+presser_gap = 0.45;  // the pressers stop this far short of the board's back (0.4 shorter than first printed,
+                     // which pressed too hard: the print and the board's own bow take up the rest)
+nub_w = 0.25 * IN;   // a third presser, at the middle of the board's back, its bottom edge level with the
+nub_h = 0.25 * IN;   // board's: that 0.25" square of the back is clear of parts
 
 /* ---- lens guards and the LED bezel on the pod's front ---- */
 bore_fit  = 0.2;     // bezel to its bore through the front wall and the guard, per side
@@ -261,7 +267,7 @@ cav_up    = max(board_h / 2 + board_gap, bezel_d / 2 + 0.3);     // bay above th
 cav_h     = wire_gap + board_gap + board_h / 2 + cav_up;
 case_hw   = cav_w / 2 + side_t;
 cz_f      = wall;                               // case frame: pod bottom at z = 0, bay floor
-cz_bb     = cz_f + wire_gap + board_gap;         // board's bottom edge: the socket's mouth
+cz_bb     = cz_f + wire_gap + board_gap;         // board's bottom edge
 cz_o      = cz_bb + board_h / 2;                 // optical axis
 y_lens    = y_bz;                                // lens fronts (case frame), outside the pod
 bore_r    = bezel_d / 2 + bore_fit;              // bezel bore through the front wall and the guard
@@ -355,6 +361,9 @@ assert(barrel_d < bezel_d && glass_d < lip_d && lip_d < bezel_d - 1.5, "the lip 
 assert(lip_d / 2 >= glass_d / 2 + lip_land * tan(diag_half) && lip_taper >= diag_half, "the guard's lip cuts into the lenses' view");
 assert(cz_o - bezel_d / 2 > cz_f + 0.3, "bezels don't pass over the bay's floor");
 assert(press_zone >= presser_in + presser_w / 2 + 0.3 && presser_in - presser_w / 2 >= 0, "cover pressers miss the board's part-free ends");
+assert(pads_z - 0.8 > nub_h + 0.3, "the cover's middle presser lands on the camera's solder joints");
+assert(cable_x - cable_d / 2 > nub_w / 2 + 1, "USB cable groove under the cover's middle presser");
+assert(min(usb_wires_x[0], -flat_x[1]) >= nub_w / 2 + 0.5, "the cover's middle presser pinches the wires round the camera board's bottom edge");
 assert(x_nut_t + hn_t < -board_w / 2 - 0.3, "tilt knob reaches the board");
 assert(cz_top >= nut_pd + 2 * 1.5, "pod too low for the tilt nut: raise wall");
 assert(cov_sx - pilot_d / 2 > -x_nut_t + 1.5, "left cover screws run into the tilt nut pocket");
@@ -611,8 +620,10 @@ module cover() difference() {
       square([cav_w - 2 * fit, cav_h - 2 * fit], center = true);
       square([cav_w - 2 * fit - 2.4, cav_h - 2 * fit - 2.4], center = true);
     }
-    // pressers: push the board forward by its part-free ends, so the bezels bear on the guards' lips
-    for (x = PRESS_X) translate([x - presser_w / 2, y_cov_in - 0.01, cz_bb + 1]) cube([presser_w, y_board_b - 0.05 - y_cov_in + 0.01, board_h - 2]);
+    // pressers: push the board forward by its part-free ends and the clear square at its bottom middle, so
+    // the bezels bear on the guards' lips
+    for (x = PRESS_X) translate([x - presser_w / 2, y_cov_in - 0.01, cz_bb + 1]) cube([presser_w, y_board_b - presser_gap - y_cov_in + 0.01, board_h - 2]);
+    translate([-nub_w / 2, y_cov_in - 0.01, cz_bb]) cube([nub_w, y_board_b - presser_gap - y_cov_in + 0.01, nub_h]);
   }
   // M2 countersunk screws
   for (c = COV) translate([c[0], y_back - 1, c[1]]) rotate([-90, 0, 0]) {
@@ -674,7 +685,7 @@ module board_ghost() {
     color("DimGray") holder_ghost(x);
     color("Black") bezel_ghost(x);
   }
-  color("Silver") translate([usb_x - 4.47, y_board_f, cz_bb]) cube([8.94, sock_h, 7.35]);                // USB-C socket (unused)
+  color("Silver") translate([usb_x - 4.47, y_board_f, cz_bb + board_h - 7.35]) cube([8.94, sock_h, 7.35]);   // USB-C socket (unused), at the top edge
   color("Gold") for (i = [-1.5:1:1.5]) translate([usb_x + i * 2.54, y_board_b + 0.01, cz_bb + pads_z])
     rotate([90, 0, 0]) cylinder(d = 1.6, h = 1.5, $fn = 12);                                          // solder joints
 }
@@ -801,6 +812,7 @@ else if (part == "checks") {
   // edge in from the board's end, the green light's inset and the IR LEDs' domes above the LED bezel
   echo(str("CHECK camera proud=", r2(y_bz - y_front), " reach=", r2(y_bz - y_board_b), " lap=", r2(bezel_d / 2 - lip_d / 2),
            " glass_clear=", r2(lip_d / 2 - glass_d / 2), " press_in=", r2(presser_in + presser_w / 2),
+           " press_gap=", r2(presser_gap), " nub_w=", r2(nub_w), " nub_h=", r2(nub_h),
            " ind_inset=", r2(y_ledbz - (ledb_f + 0.01 + ind_len)), " dome=", r2(y_fin - 0.05 + led_len - led_flange_t - y_ledbz)));
   for (T = [10, 15, 20, 25, 30])
     echo(str("TABLE kickstand angle for a ", T, " mm top: ", round(kick_angle(T, 0)), " deg (vertical back), ",
@@ -887,7 +899,7 @@ else if (part == "piece") {
     if (piece == "lenses") for (x = LENS_X) bezel_ghost(x);
     if (piece == "lens_glass") for (x = LENS_X) translate([x, y_bz - 2.8, cz_o]) rotate([-90, 0, 0])
       scale([1, 1, 0.3]) sphere(d = glass_d - 0.2, $fn = 64);
-    if (piece == "usb_socket") translate([usb_x - 4.47, y_board_f, cz_bb]) cube([8.94, sock_h, 7.35]);
+    if (piece == "usb_socket") translate([usb_x - 4.47, y_board_f, cz_bb + board_h - 7.35]) cube([8.94, sock_h, 7.35]);
     if (piece == "cam_joints") for (i = [-1.5:1:1.5]) translate([usb_x + i * 2.54, y_board_b + 0.01, cz_bb + pads_z])
       rotate([90, 0, 0]) cylinder(d = 1.6, h = 1.5, $fn = 12);
   }

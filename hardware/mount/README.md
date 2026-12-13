@@ -36,7 +36,7 @@ Before printing, measure your board and set these values at the top of `camera.s
 | `bezel_proud` | 0.165" (4.2 mm) | How far the bezels stand ahead of the pod's front face |
 | `press_zone` | 0.160" (4.1 mm) | Part-free strip on the board's back at each short end, where the cover presses |
 | `back_clear` | 7 | Behind the board: its parts, the solder joints and the cable |
-| `pads_z` | 4.5 | The USB pad row's height above the board's bottom edge |
+| `pads_z` | 12 | The USB pad row's height above the board's bottom edge: the socket and its holes are at the top edge |
 | `monitor_r` | 1800 | Your monitor's curve radius: 1000 for 1000R, 1500 for 1500R, 0 for flat |
 
 The model's checks fail if the values don't fit together. For example:
@@ -51,7 +51,7 @@ The lenses are fixed in their holders. Each holder is a slim barrel standing on 
 - **Bores:** the bezels pass through 17.9 mm bores in the front wall and stand 0.165" ahead of it.
 - **Guards:** a printed ring round each bezel protects it. It stands 1.6 mm ahead of the bezel's face.
 - **Lip:** each guard has a tapered lip over the bezel's front face. It laps the face by 1 mm, outside the glass, and opens forward at 45° so it doesn't cut into the view (the lenses see 39.5° off axis in the corners). The lips stop the board going forward.
-- **Pressers:** two pressers on the cover push the board forward by its ends, inside the 0.160" strips that have no parts. That holds the bezels against the lips.
+- **Pressers:** three pressers on the cover push the board forward and hold the bezels against the lips. Two press its ends, inside the 0.160" strips that have no parts. The third is a 0.25" square at the middle of the bottom edge, which is also clear of parts. They stop 0.45 mm short of the board's back, so they hold it without bending it; the first print's two were 0.4 mm longer and pressed too hard.
 
 ## IR LEDs
 
@@ -79,13 +79,14 @@ The camera board has four through-holes on its back, right behind the USB-C sock
 **Wiring:**
 1. Use a USB 2.0 cable; a cut-down USB-A cable works. Stop its jacket on the pod's floor, behind the camera board.
 2. Run its four wires under the camera board's bottom edge, right of centre (seen from the back), to the LED board's "USB IN" pads. Keep D+ and D− twisted as far as you can.
-3. Run a short 4-wire flat cable from the LED board's "TO CAMERA" pads back under the camera board's bottom edge, left of centre, to the camera's four holes, in the same order.
+3. Run a short 4-wire flat cable from the LED board's "TO CAMERA" pads back under the camera board's bottom edge, left of centre, up the board's back to the camera's four holes at its top edge, in the same order.
+4. Keep both sets of wires at least 4 mm either side of the centre where they pass the bottom edge. The cover's middle presser bears on the 0.25" square there.
 
 The gap under the camera board is 1.5 mm (`wire_gap`), so the wires and the flat cable must lie flat there.
 
 **Route:** behind the camera board, the cable lies along the pod's floor and snaps into a groove in the cover's bottom edge, 16 mm right of centre. From there it runs back over the frame's pad and drops off its back edge, clear of the centred kickstand and its knob.
 
-**Orientation:** put the socket's edge at the bottom. If the picture comes out upside down, rotate it 180° in the tracker; that also swaps left and right.
+**Orientation:** put the socket's edge at the top, so the bottom middle is free for the cover's middle presser. If the picture comes out upside down, rotate it 180° in the tracker; that also swaps left and right.
 
 ## Parts and printing
 
@@ -133,7 +134,7 @@ The case and cover meet on square edges. Only their outside edges are rounded.
 7. Drop a nut into its pocket inside the case's left wall.
 8. Slide the camera board in from the back, bezels first, until the bezels stop on the guards' lips. The wires run under the camera board's bottom edge.
    - With a 46 mm LED board from the first order, the bezels can't pass its ends ([why](../led-board/README.md#width)), so it goes in with the camera. In step 5, solder the LEDs' leads but skip the glue, then draw the LED board, with its LEDs, back out of the case. After step 6, sit the LED board between the lens holders' barrels, behind the bezels, as far from the camera board as it will sit in the case. Put a dab of glue on each peg, then slide the camera and the LED board in together. The LEDs find their holes and the board its pegs as the bezels reach the lips.
-9. Fit the cover with its 4 screws. Its two pressers push on the board's ends and hold the bezels against the lips. Snap the cable into the groove.
+9. Fit the cover with its 4 screws. Its three pressers push on the board's ends and the middle of its bottom edge, and hold the bezels against the lips. Snap the cable into the groove.
 10. Set the case between the cheeks, lined up with their holes.
 11. Push the pin through the right cheek's round hole into the case's socket, with a little glue on the pin's tip only.
 12. Screw the tilt knob through the left cheek into the nut.

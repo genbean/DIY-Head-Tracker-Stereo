@@ -205,8 +205,10 @@ impl Runner {
             }
         }
 
-        // the USB key device: looked for unless the user chose Windows only
-        let want_device = s.enabled && s.send_via != SendVia::Windows;
+        // the USB key device: looked for unless the user chose Windows only, also while sending
+        // is off, so the Game keys tab can say whether it is there (with nothing to send, it is
+        // only told "no keys held")
+        let want_device = s.send_via != SendVia::Windows;
         if want_device && self.device.is_none() {
             self.device = Some(Device::start());
         }

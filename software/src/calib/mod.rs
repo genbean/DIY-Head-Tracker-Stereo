@@ -262,6 +262,24 @@ mod tests {
         assert!(pdf.starts_with(b"%PDF") && pdf.ends_with(b"%%EOF\n"));
     }
 
+    #[test]
+    fn square_size_from_measured_sides() {
+        use super::board::parse_inches;
+        let b = BoardSpec::default();
+        // the print that shrank: 9 7/16 in across 10 squares, 6 9/16 in across 7
+        let (l, s) = (parse_inches("9-7/16").unwrap() * 25.4, parse_inches("6 9/16\"").unwrap() * 25.4);
+        let sq = b.square_from_spans(l, s).unwrap();
+        assert!((sq - (239.7125 + 166.6875) / 17.0).abs() < 1e-9 && (sq - 23.906).abs() < 0.001, "{sq}");
+        assert_eq!(b.square_from_spans(250.0, 0.0), Some(25.0));
+        assert_eq!(b.square_from_spans(0.0, 175.0), Some(25.0));
+        assert_eq!(b.square_from_spans(0.0, 0.0), None);
+        assert_eq!(parse_inches("9.4375"), Some(9.4375));
+        assert_eq!(parse_inches("7/16"), Some(0.4375));
+        assert_eq!(parse_inches("9 7/16 in"), Some(9.4375));
+        assert_eq!(parse_inches("9/0"), None);
+        assert_eq!(parse_inches("abc"), None);
+    }
+
     /// US Letter: the page is exactly 11 x 8.5 in, squares exactly 25 mm, the viewer is asked
     /// not to scale it, and the check line gives inches too.
     #[test]

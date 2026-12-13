@@ -132,6 +132,7 @@ The case and cover meet on square edges. Only their outside edges are rounded.
 6. Solder the flat cable's other end to the camera board's four holes.
 7. Drop a nut into its pocket inside the case's left wall.
 8. Slide the camera board in from the back, bezels first, until the bezels stop on the guards' lips. The wires run under the camera board's bottom edge.
+   - With a 46 mm LED board from the first order, the bezels can't pass its ends ([why](../led-board/README.md#width)), so it goes in with the camera. In step 5, solder the LEDs' leads but skip the glue, then draw the LED board, with its LEDs, back out of the case. After step 6, sit the LED board between the lens holders' barrels, behind the bezels, as far from the camera board as it will sit in the case. Put a dab of glue on each peg, then slide the camera and the LED board in together. The LEDs find their holes and the board its pegs as the bezels reach the lips.
 9. Fit the cover with its 4 screws. Its two pressers push on the board's ends and hold the bezels against the lips. Snap the cable into the groove.
 10. Set the case between the cheeks, lined up with their holes.
 11. Push the pin through the right cheek's round hole into the case's socket, with a little glue on the pin's tip only.

@@ -1,6 +1,6 @@
 # IR LED and power board
 
-A 46 × 16 mm board that sits inside the camera pod, between its front wall and the camera board. It does three jobs:
+A 41.6 × 16 mm board that sits inside the camera pod, between its front wall and the camera board. It does three jobs:
 
 - **Lights your face.** It drives the four TSHG6400 IR LEDs at a set current, from USB's 5 V.
 - **Switches the camera.** A button on the pod's top turns the camera on and off without unplugging it. The camera is **always off after you plug it in**, until you press the button. It toggles when you **release** the button.
@@ -10,6 +10,12 @@ A 46 × 16 mm board that sits inside the camera pod, between its front wall and 
 ![Back](img/back.png)
 
 A block diagram, the power budget and 3D renders of the board are in the [main README](../../README.md#electrical-construction).
+
+## Width
+
+The camera goes into the pod after this board, and its lens bezels (0.69" across, 2.370" apart) slide forward past the board's ends. So the board is 41.6 mm wide, which leaves 0.5 mm between each end and a bezel. The LEDs, the peg holes, the button and the wire pads are where they were, so it fits the same case.
+
+**Boards from the first order are 46 mm wide. Don't trim them.** Copper runs right out to their ends: cutting them to 41.6 mm cuts both IR strings' sense vias, the left driver's (Q3's) emitter pad and C6's ground pad. Even a curved notch just big enough for a bezel would cut the right string's sense track and C6's pad. Fit a 46 mm board with the camera instead. Its ends pass between the lens holders' slim barrels (13 mm across, estimated; it fits if yours are 13.6 mm or less), so it can go in sitting on the camera, behind the bezels; see the camera's [Assembly](../mount/README.md#assembly) section.
 
 ## Circuit
 

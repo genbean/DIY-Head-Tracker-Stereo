@@ -18,9 +18,9 @@ A monitor-top mount with a long, low pod that holds a dual OV9281 stereo camera 
 ## Measure the board first
 
 The defaults come from three places:
-- **Measured on an SVPRO board:** the bezels, the lens glass, the board's thickness, the bezel spacing, the bezels' reach to the board's back, and the part-free strips at its ends.
+- **Measured on an SVPRO board:** the bezels, the slim barrels behind them, the lens glass, the board's thickness, the bezel spacing, the bezels' reach to the board's back, and the part-free strips at its ends.
 - **From the listing:** the 80 × 16.5 mm board outline.
-- **Estimated:** the length of the bezel's wide section and the slim barrel behind it (`bezel_len`, `barrel_d`). Measure these if you can: the LED board's ends pass the barrels.
+- **Estimated:** the length of the bezel's wide section (`bezel_len`). Measure it if you can.
 
 Before printing, measure your board and set these values at the top of `camera.scad`. Measurements given in inches are kept in inches there (`0.69 * IN`).
 
@@ -30,7 +30,7 @@ Before printing, measure your board and set these values at the top of `camera.s
 | `baseline` | 2.370" (60.2 mm) | Bezel centre to bezel centre |
 | `bezel_d` | 0.69" (17.5 mm) | The lens bezel: the wide front of the lens holder, which can't be unscrewed |
 | `bezel_len` | 6 mm | Length of the bezel's wide section, back from its front face. It must end ahead of the front wall's inside. |
-| `barrel_d` | 13 mm | The slimmer holder behind the bezel, down to the board. At most 13.6 mm, or the LED board's ends hit it. |
+| `barrel_d` | 0.53" (13.5 mm) | The slimmer holder behind the bezel, down to the board. A 46 mm LED board from the first order fits between the barrels with 0.37 mm to spare at each end. |
 | `glass_d` | 0.585" (14.9 mm) | The lens glass in the bezel's face. The guard's lip stays outside it. |
 | `bezel_reach` | 0.935" (23.7 mm) | Bezel front to the board's back face |
 | `bezel_proud` | 0.165" (4.2 mm) | How far the bezels stand ahead of the pod's front face |

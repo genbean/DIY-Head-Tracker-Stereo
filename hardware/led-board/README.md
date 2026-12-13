@@ -15,7 +15,7 @@ A block diagram, the power budget and 3D renders of the board are in the [main R
 
 The camera goes into the pod after this board, and its lens bezels (0.69" across, 2.370" apart) slide forward past the board's ends. So the board is 41.6 mm wide, which leaves 0.5 mm between each end and a bezel. The LEDs, the peg holes, the button and the wire pads are where they were, so it fits the same case.
 
-**Boards from the first order are 46 mm wide. Don't trim them.** Copper runs right out to their ends: cutting them to 41.6 mm cuts both IR strings' sense vias, the left driver's (Q3's) emitter pad and C6's ground pad. Even a curved notch just big enough for a bezel would cut the right string's sense track and C6's pad. Fit a 46 mm board with the camera instead. Its ends pass between the lens holders' slim barrels (13 mm across, estimated; it fits if yours are 13.6 mm or less), so it can go in sitting on the camera, behind the bezels; see the camera's [Assembly](../mount/README.md#assembly) section.
+**Boards from the first order are 46 mm wide. Don't trim them.** Copper runs right out to their ends: cutting them to 41.6 mm cuts both IR strings' sense vias, the left driver's (Q3's) emitter pad and C6's ground pad. Even a curved notch just big enough for a bezel would cut the right string's sense track and C6's pad. Fit a 46 mm board with the camera instead. Its ends pass between the lens holders' slim barrels (0.53" across, measured: 0.37 mm to spare at each end), so it can go in sitting on the camera, behind the bezels; see the camera's [Assembly](../mount/README.md#assembly) section.
 
 ## Circuit
 

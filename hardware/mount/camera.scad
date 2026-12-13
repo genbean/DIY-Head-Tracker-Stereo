@@ -58,8 +58,8 @@
 //   kick : the kickstand sits between two lugs; the knob squeezes the lugs onto it (the thin lug flexes).
 //
 // BOARD SIZE: the bezels, lens glass, board thickness, bezel spacing and reach are measured on an SVPRO board;
-// the 80 x 16.5 mm board outline is from the listing, and the bezel's length and the barrel behind it are
-// estimates (bezel_len, barrel_d). Measure yours and change the numbers under "camera board" before printing.
+// the 80 x 16.5 mm board outline is from the listing, and the bezel's length (bezel_len) is an estimate.
+// Measure yours and change the numbers under "camera board" before printing.
 //
 // Parts: part = "frame" | "yoke" | "case" | "cover" | "pin" | "kickstand" | "knob_tilt" | "knob_kick" | "plunger"
 //               | "nut" | "assembly" | "exploded"
@@ -106,7 +106,7 @@ holes      = [];     // optional M2 standoffs, board-centre coordinates [x, z], 
 hole_d     = 2.2;    // board mounting holes (M2); used only for the ghost board
 bezel_d    = 0.69 * IN;    // each lens's bezel: the wide front of its holder, which can't be unscrewed
 bezel_len  = 6;      // the bezel's wide section, back from its front face (under 0.24")
-barrel_d   = 13;     // the slimmer holder behind it, down to the board (under 0.535"): the LED board's ends pass it
+barrel_d   = 0.53 * IN;  // the slimmer holder behind it, down to the board (measured): the LED board's ends pass it
 glass_d    = 0.585 * IN;   // the lens glass in the bezel's front face: the guard's lip stays outside it
 bezel_reach = 0.935 * IN;  // bezel front to the board's back face
 bezel_proud = 0.165 * IN;  // bezel front ahead of the pod's front face

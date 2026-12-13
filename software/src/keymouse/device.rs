@@ -27,6 +27,8 @@ const SEARCH_EVERY: Duration = Duration::from_secs(1);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeviceStatus {
     pub connected: bool,
+    /// The first search has finished (until then, whether a device is there isn't known).
+    pub searched: bool,
     /// Last problem talking to it.
     pub error: Option<String>,
 }
@@ -128,6 +130,7 @@ fn run(inner: &Inner) {
             dev = find();
             let mut st = inner.status.lock().unwrap();
             st.connected = dev.is_some();
+            st.searched = true;
             if dev.is_some() {
                 crate::settings::log("USB key device found");
                 st.error = None;
@@ -205,6 +208,108 @@ mod tests {
         }
         eprintln!("key device: {}", if super::find().is_some() { "found" } else { "not found" });
         assert!(!paths.is_empty());
+    }
+
+    /// End to end with a board plugged in: the app's messages come back as real key presses and
+    /// mouse movement (no "injected" flag). Uses F24, which no keyboard has and nothing uses.
+    /// Run by hand: `cargo test --release --lib -- --ignored live_device_end_to_end --nocapture --test-threads=1`.
+    #[test]
+    #[ignore]
+    fn live_device_end_to_end() {
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+        use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+        use windows::Win32::System::Threading::GetCurrentThreadId;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CallNextHookEx, GetMessageW, PostThreadMessageW, SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
+            WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_MOUSEMOVE, WM_QUIT,
+        };
+
+        const F24: u32 = 0x87;
+        // (time, what, injected)
+        static SEEN: Mutex<Vec<(Instant, String, bool)>> = Mutex::new(Vec::new());
+        unsafe extern "system" fn kb(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+            let k = &*(l.0 as *const KBDLLHOOKSTRUCT);
+            if code >= 0 && k.vkCode == F24 {
+                let what = match w.0 as u32 {
+                    WM_KEYDOWN => "F24 down",
+                    WM_KEYUP => "F24 up",
+                    _ => "F24 other",
+                };
+                SEEN.lock().unwrap().push((Instant::now(), what.into(), k.flags.0 & 0x10 != 0));
+            }
+            CallNextHookEx(None, code, w, l)
+        }
+        unsafe extern "system" fn ms(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+            let m = &*(l.0 as *const MSLLHOOKSTRUCT);
+            if code >= 0 && w.0 as u32 == WM_MOUSEMOVE {
+                SEEN.lock().unwrap().push((Instant::now(), format!("move to {},{}", m.pt.x, m.pt.y), m.flags & 1 != 0));
+            }
+            CallNextHookEx(None, code, w, l)
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let hooks = std::thread::spawn(move || unsafe {
+            let hinst = GetModuleHandleW(None).ok().map(|m| m.into());
+            let a = SetWindowsHookExW(WH_KEYBOARD_LL, Some(kb), hinst, 0).unwrap();
+            let b = SetWindowsHookExW(WH_MOUSE_LL, Some(ms), hinst, 0).unwrap();
+            tx.send(GetCurrentThreadId()).unwrap();
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {}
+            let _ = UnhookWindowsHookEx(a);
+            let _ = UnhookWindowsHookEx(b);
+        });
+        let hook_thread = rx.recv().unwrap();
+        let sleep = |ms: u64| std::thread::sleep(Duration::from_millis(ms));
+        let take = || std::mem::take(&mut *SEEN.lock().unwrap());
+
+        // 1. through the app's device link: press, release, move and move back
+        let d = super::Device::start();
+        let t0 = Instant::now();
+        while !d.status().connected && t0.elapsed() < Duration::from_secs(5) {
+            sleep(20);
+        }
+        assert!(d.status().connected, "key device not found");
+        eprintln!("device found after {} ms", t0.elapsed().as_millis());
+        sleep(300);
+        take();
+        let pressed = Instant::now();
+        d.set(&[F24], 0, 0);
+        sleep(250);
+        d.set(&[], 0, 0);
+        sleep(250);
+        d.set(&[], 5, 0);
+        sleep(150);
+        d.set(&[], -5, 0);
+        sleep(250);
+        let seen = take();
+        for (t, what, inj) in &seen {
+            eprintln!("  +{:4} ms  {what}{}", t.duration_since(pressed).as_millis(), if *inj { "  (INJECTED)" } else { "" });
+        }
+        let downs: Vec<_> = seen.iter().filter(|e| e.1 == "F24 down").collect();
+        let ups = seen.iter().filter(|e| e.1 == "F24 up").count();
+        let moves = seen.iter().filter(|e| e.1.starts_with("move")).count();
+        assert!(!downs.is_empty() && ups == 1, "expected F24 down then up");
+        assert!(moves >= 2, "expected the mouse to move");
+        assert!(seen.iter().all(|e| !e.2), "input was marked as injected");
+        eprintln!("key down {} ms after the app asked", downs[0].0.duration_since(pressed).as_millis());
+
+        // 2. the app goes quiet with F24 held: the board must let go by itself
+        drop(d);
+        sleep(300);
+        let h = super::find().expect("device");
+        take();
+        let held = Instant::now();
+        super::write(&h, &usb_keys_protocol::State { seq: 1, keys: usb_keys_protocol::KeyState::from_usages([0x73]), dx: 0, dy: 0 }).unwrap();
+        sleep(900);
+        let seen = take();
+        let up = seen.iter().find(|e| e.1 == "F24 up").expect("the board didn't let go of F24 on its own");
+        eprintln!("app silent: board let go of F24 after {} ms", up.0.duration_since(held).as_millis());
+
+        unsafe {
+            let _ = PostThreadMessageW(hook_thread, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+        hooks.join().unwrap();
     }
 
     #[test]

@@ -78,9 +78,23 @@ is at the start of flash.
 
 ## Status
 
-- The protocol and board logic are unit-tested on the PC: descriptor structure, messages, key state
-  only on change, letting go after silence, mouse split into reports, key codes.
-- The firmware builds to an 11 KB image. The vector table and bootloader position were checked in the UF2.
-- In the app, the search lists the PC's HID devices, and the Install button finds RP2040 boot drives.
-- **Not yet run on a board.** Untested with real hardware: Windows enumerating the
-  three collections, the app opening the vendor channel, and key presses in a game.
+The protocol and board logic are unit-tested on the PC: descriptor structure, messages, key state
+only on change, letting go after silence, mouse split into reports, key codes.
+
+Tested on a real RP2040 board (2026-12-13). Each check is an ignored test in the app's library,
+run by hand with `cargo test --release --lib -- --ignored NAME --nocapture`:
+
+| Check | Result |
+|---|---|
+| `live_boot_drive`: find the board in boot mode | RPI-RP2 drive found (UF2 Bootloader v3.0) |
+| `live_install`: the Install button's code | Firmware copied; the board restarted as the key device |
+| `live_hid`: Windows enumerates it | Keyboard, mouse and vendor collections. The app opens the vendor channel (64-byte output report) |
+| `live_device_end_to_end`: app to board to Windows | Found 20 ms after start. F24 down **1 ms** after the app asked, then up. Mouse moved and came back. **No "injected" flag** on any event |
+| Same test: app goes silent with F24 held | The board let go by itself after **502 ms** |
+| `live_runner_through_device`: the tracker's path | A head tilt past 10° held the key through the board, and coming back let it go. Automatic picked the board |
+
+The end-to-end tests press F24, a key no keyboard has and nothing uses, so they don't type into the
+window in front. Mouse moves follow Windows' pointer acceleration on the desktop: 5 counts moved
+the cursor 3 px. Games that read raw input get the exact counts.
+
+Still to do: a real game.

@@ -146,6 +146,7 @@ fn status(app: &mut App, ui: &mut egui::Ui, st: &Status) {
                 let (t, c) = match st.via {
                     Some(Via::Device) => ("USB key device: a real keyboard and mouse to the game", Color32::from_rgb(90, 220, 110)),
                     Some(Via::Windows) => ("Windows: marked as coming from a program", Color32::from_rgb(230, 200, 90)),
+                    None if !st.device.searched && km.enabled => ("looking for the USB key device...", Color32::GRAY),
                     None => ("nothing (USB key device not plugged in)", Color32::GRAY),
                 };
                 ui.label(RichText::new(t).color(c));

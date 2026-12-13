@@ -217,6 +217,8 @@ impl Runner {
         let via = match s.send_via {
             SendVia::Windows => Some(Via::Windows),
             SendVia::UsbDevice => device.connected.then_some(Via::Device),
+            // (wait for the first search, so a key isn't sent through Windows just before the device is found)
+            SendVia::Auto if !device.searched => None,
             SendVia::Auto => Some(if device.connected { Via::Device } else { Via::Windows }),
         };
 
@@ -291,6 +293,7 @@ impl Runner {
                 found.iter().map(|f| f.name).collect::<Vec<_>>().join(", "),
                 found.iter().map(|f| f.evidence.as_str()).collect::<Vec<_>>().join("; ")
             ),
+            (State::NoDevice, Some(i)) if !device.searched => format!("{} is in front: looking for the USB key device...", game(i)),
             (State::NoDevice, Some(i)) => format!(
                 "{} is in front, but the USB key device isn't plugged in, so nothing is sent. \
                  Plug it in, or choose another way under \"Send through\".",
@@ -323,6 +326,48 @@ impl Runner {
             via,
             device,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keymouse::{KeyMode, KeyRule};
+
+    /// With the key device plugged in and someone at the desktop: the program in front is made the
+    /// "game", a head tilt past 10° holds F24 (a key nothing uses), and Automatic must pick the device.
+    /// Run by hand: `cargo test --release --lib -- --ignored live_runner_through_device --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_runner_through_device() {
+        let fg = win::foreground().expect("no window in front (is the screen locked?)");
+        let exe = fg.exe.to_string_lossy().into_owned();
+        let mut p = GameProfile::fps_preset("test");
+        p.exes = vec![exe.clone()];
+        p.allow_with_anticheat = false;
+        p.rules = vec![KeyRule { axis: 5, above: true, threshold: 10.0, margin: 3.0, key: 0x87, mode: KeyMode::Hold, ..KeyRule::default() }];
+        let s = KeyMouseSettings { enabled: true, send_via: SendVia::Auto, profiles: vec![p], ..KeyMouseSettings::default() };
+        let mut r = Runner::new();
+        let pose = |roll: f64| [0.0, 0.0, 0.0, 0.0, 0.0, roll];
+        let step = |r: &mut Runner, roll: f64, ms: u64| {
+            let mut st = r.update(&s, Some(&pose(roll)));
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_millis(ms) {
+                std::thread::sleep(Duration::from_millis(8));
+                st = r.update(&s, Some(&pose(roll)));
+            }
+            st
+        };
+        let st = step(&mut r, 0.0, 2000);
+        eprintln!("in front: {exe}\n  {:?} via {:?}: {}", st.state, st.via, st.text);
+        assert_eq!(st.via, Some(Via::Device), "Automatic didn't pick the key device");
+        assert_eq!(st.state, State::Active);
+        let st = step(&mut r, 15.0, 300);
+        eprintln!("  tilted 15°: keys held {:?}", st.keys_down);
+        assert_eq!(st.keys_down, vec![0x87]);
+        let st = step(&mut r, 5.0, 300);
+        eprintln!("  back to 5°: keys held {:?}", st.keys_down);
+        assert!(st.keys_down.is_empty());
     }
 }
 

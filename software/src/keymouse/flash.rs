@@ -70,6 +70,31 @@ mod tests {
         assert!(!super::is_rp2040_boot_info("UF2 Bootloader v3.9\r\nModel: Adafruit Feather nRF52840\r\nBoard-ID: nRF52840-Feather\r\n"));
     }
 
+    /// Run by hand with a board in boot mode: `cargo test --release --lib -- --ignored live_boot_drive --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_boot_drive() {
+        let mask = unsafe { super::GetLogicalDrives() };
+        for i in 2..26u32 {
+            if mask & (1 << i) != 0 {
+                let root = format!("{}:\\", (b'A' + i as u8) as char);
+                let wide: Vec<u16> = root.encode_utf16().chain([0]).collect();
+                let t = unsafe { super::GetDriveTypeW(super::PCWSTR(wide.as_ptr())) };
+                eprintln!("{root} type {t}");
+            }
+        }
+        for d in super::boot_drives() {
+            eprintln!("boot drive {}:\n{}", d.display(), std::fs::read_to_string(d.join("INFO_UF2.TXT")).unwrap_or_default());
+        }
+    }
+
+    /// Run by hand to install the firmware on a board in boot mode.
+    #[test]
+    #[ignore]
+    fn live_install() {
+        eprintln!("{:?}", super::install());
+    }
+
     #[test]
     fn firmware_ships_with_the_source() {
         // resource_dir() is software\ when run from the source tree

@@ -233,6 +233,7 @@ On synthetic data (see the e2e report):
 - Real latency and jitter.
 - Each game's axis directions, roll in particular.
 - Game keys in a real game. The rule engine and anti-cheat detection are unit-tested. The process list
-  was read on the live system. Key sending and the foreground-window check were not run while someone was
-  at the desktop.
-- The USB key device on a real board: the firmware builds and its logic is unit-tested, but it hasn't run on an RP2040 yet.
+  and the window in front were read on the live system.
+- The USB key device works on a real RP2040: installed from the app, found in 20 ms, keys pressed 1 ms after
+  the app asks, no "injected" flag, and it lets go by itself after 0.5 s of silence
+  ([usb-keys/README.md](usb-keys/README.md#status)).

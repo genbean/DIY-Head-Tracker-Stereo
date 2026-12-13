@@ -206,14 +206,17 @@ pub fn find_xcorners(img: &GrayImage) -> Vec<[f64; 2]> {
     if img.width < 32 || img.height < 32 {
         return Vec::new();
     }
-    let b = blur(img, 1.2);
+    xcorners(&blur(img, 1.2))
+}
+
+fn xcorners(b: &FImg) -> Vec<[f64; 2]> {
     let mut pts: Vec<[f64; 2]> = Vec::new();
-    for (x, y) in saddle_candidates(&b) {
+    for (x, y) in saddle_candidates(b) {
         let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-        if !(circle_test(&b, fx, fy, 4.0) || circle_test(&b, fx, fy, 6.5)) {
+        if !(circle_test(b, fx, fy, 4.0) || circle_test(b, fx, fy, 6.5)) {
             continue;
         }
-        let Some((rx, ry)) = refine(&b, fx as f64, fy as f64, 4) else { continue };
+        let Some((rx, ry)) = refine(b, fx as f64, fy as f64, 4) else { continue };
         if pts.iter().any(|p| (p[0] - rx).powi(2) + (p[1] - ry).powi(2) < 4.0) {
             continue;
         }
@@ -234,19 +237,31 @@ fn add(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
     [a[0] + b[0], a[1] + b[1]]
 }
 
+/// Is the point an X-corner at the scale of a grid with this square size (px)? The detector's
+/// own test looks only 4–6.5 px around each point. Up close, the letters of the caption printed
+/// under the board pass that test, and they sit where the next row of corners would be. A real
+/// corner still looks like an X a third of a square away; a letter doesn't.
+fn corner_at_scale(b: &FImg, p: [f64; 2], square_px: f64) -> bool {
+    let r = (0.3 * square_px).clamp(4.0, 40.0) as f32;
+    r <= 6.5 || circle_test(b, p[0] as f32, p[1] as f32, r)
+}
+
 /// Grow a grid from `seed`. Returns cell -> candidate index.
-fn grow(pts: &[[f64; 2]], seed: usize) -> Option<HashMap<(i32, i32), usize>> {
+fn grow(b: &FImg, pts: &[[f64; 2]], seed: usize) -> Option<HashMap<(i32, i32), usize>> {
     let mut near: Vec<(f64, usize)> =
         pts.iter().enumerate().filter(|&(k, _)| k != seed).map(|(k, p)| (d2(*p, pts[seed]), k)).collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0));
     let &(du2, n1) = near.first()?;
     let u = sub(pts[n1], pts[seed]);
     let un = du2.sqrt();
+    if !corner_at_scale(b, pts[seed], un) || !corner_at_scale(b, pts[n1], un) {
+        return None;
+    }
     let n2 = near.iter().take(8).skip(1).find(|&&(dv2, k)| {
         let v = sub(pts[k], pts[seed]);
         let vn = dv2.sqrt();
         let cos = (u[0] * v[0] + u[1] * v[1]) / (un * vn);
-        cos.abs() < 0.5 && vn < 2.0 * un && vn > 0.5 * un
+        cos.abs() < 0.5 && vn < 2.0 * un && vn > 0.5 * un && corner_at_scale(b, pts[k], vn)
     })?;
     let v = sub(pts[n2.1], pts[seed]);
 
@@ -285,12 +300,14 @@ fn grow(pts: &[[f64; 2]], seed: usize) -> Option<HashMap<(i32, i32), usize>> {
                 _ => [-v[0], -v[1]],
             });
             let pred = add(p, step);
-            let r2 = 0.16 * (step[0] * step[0] + step[1] * step[1]);
+            let s2 = step[0] * step[0] + step[1] * step[1];
+            let r2 = 0.16 * s2;
             let best = pts
                 .iter()
                 .enumerate()
                 .filter(|&(k, q)| !used[k] && d2(*q, pred) < r2)
-                .min_by(|a, b| d2(*a.1, pred).total_cmp(&d2(*b.1, pred)));
+                .min_by(|a, b| d2(*a.1, pred).total_cmp(&d2(*b.1, pred)))
+                .filter(|(_, q)| corner_at_scale(b, **q, s2.sqrt()));
             if let Some((k, _)) = best {
                 used[k] = true;
                 cell.insert(t, k);
@@ -301,18 +318,37 @@ fn grow(pts: &[[f64; 2]], seed: usize) -> Option<HashMap<(i32, i32), usize>> {
     Some(cell)
 }
 
-/// Find the board. Returns the corners in board order, or None.
-pub fn detect(img: &GrayImage, spec: &BoardSpec) -> Option<Corners> {
-    let pts = find_xcorners(img);
-    detect_from_points(img, &pts, spec)
+/// How far detection got, for finding out why a board is missed (`board_lab`).
+#[derive(Clone, Debug, Default)]
+pub struct Diagnosis {
+    /// X-corner candidates found in the image.
+    pub points: usize,
+    /// The largest grid grown from any of the seeds tried, and its size in corners.
+    pub best_cells: usize,
+    pub best_dims: (usize, usize),
 }
 
-pub fn detect_from_points(img: &GrayImage, pts: &[[f64; 2]], spec: &BoardSpec) -> Option<Corners> {
-    let need = spec.corner_count();
-    if pts.len() < need {
-        return None;
+pub fn diagnose(img: &GrayImage) -> (Diagnosis, Vec<[f64; 2]>) {
+    let mut d = Diagnosis::default();
+    let b = blur(img, 1.2);
+    let pts = xcorners(&b);
+    d.points = pts.len();
+    for &seed in seeds(&pts).iter() {
+        let Some(cell) = grow(&b, &pts, seed) else { continue };
+        if cell.len() > d.best_cells {
+            let (i0, i1, j0, j1) = bounds(&cell);
+            d.best_cells = cell.len();
+            d.best_dims = ((i1 - i0 + 1) as usize, (j1 - j0 + 1) as usize);
+        }
     }
-    // Seeds: candidates nearest the median position first.
+    (d, pts)
+}
+
+/// Seeds to grow from: the 15 candidates nearest the median position.
+fn seeds(pts: &[[f64; 2]]) -> Vec<usize> {
+    if pts.len() < 3 {
+        return Vec::new();
+    }
     let mut xs: Vec<f64> = pts.iter().map(|p| p[0]).collect();
     let mut ys: Vec<f64> = pts.iter().map(|p| p[1]).collect();
     xs.sort_by(f64::total_cmp);
@@ -320,19 +356,72 @@ pub fn detect_from_points(img: &GrayImage, pts: &[[f64; 2]], spec: &BoardSpec) -
     let med = [xs[xs.len() / 2], ys[ys.len() / 2]];
     let mut order: Vec<usize> = (0..pts.len()).collect();
     order.sort_by(|&a, &b| d2(pts[a], med).total_cmp(&d2(pts[b], med)));
+    order.truncate(15);
+    order
+}
 
-    for &seed in order.iter().take(15) {
-        let Some(cell) = grow(pts, seed) else { continue };
-        if cell.len() != need {
-            continue;
+fn bounds(cell: &HashMap<(i32, i32), usize>) -> (i32, i32, i32, i32) {
+    cell.keys().fold((i32::MAX, i32::MIN, i32::MAX, i32::MIN), |(i0, i1, j0, j1), &(i, j)| {
+        (i0.min(i), i1.max(i), j0.min(j), j1.max(j))
+    })
+}
+
+/// A grid that grew past the board (into print or a pattern beside it) still holds the whole
+/// board: keep the one complete cols × rows block in it. None if there is no such block, or
+/// more than one (then it can't tell which is the board).
+fn board_window(cell: HashMap<(i32, i32), usize>, spec: &BoardSpec) -> Option<HashMap<(i32, i32), usize>> {
+    let need = spec.corner_count();
+    if cell.len() <= need {
+        return (cell.len() == need).then_some(cell);
+    }
+    let (i0, i1, j0, j1) = bounds(&cell);
+    let mut shapes = vec![(spec.cols as i32, spec.rows as i32)];
+    if spec.cols != spec.rows {
+        shapes.push((spec.rows as i32, spec.cols as i32));
+    }
+    let mut found: Option<(i32, i32, i32, i32)> = None;
+    for (w, h) in shapes {
+        for a in i0..=i1 - w + 1 {
+            for b in j0..=j1 - h + 1 {
+                if (a..a + w).all(|i| (b..b + h).all(|j| cell.contains_key(&(i, j)))) {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some((a, b, w, h));
+                }
+            }
         }
-        let (mut i0, mut i1, mut j0, mut j1) = (i32::MAX, i32::MIN, i32::MAX, i32::MIN);
-        for &(i, j) in cell.keys() {
-            i0 = i0.min(i);
-            i1 = i1.max(i);
-            j0 = j0.min(j);
-            j1 = j1.max(j);
-        }
+    }
+    let (a, b, w, h) = found?;
+    Some(cell.into_iter().filter(|&((i, j), _)| i >= a && i < a + w && j >= b && j < b + h).collect())
+}
+
+/// Find the board. Returns the corners in board order, or None.
+pub fn detect(img: &GrayImage, spec: &BoardSpec) -> Option<Corners> {
+    if img.width < 32 || img.height < 32 {
+        return None;
+    }
+    let b = blur(img, 1.2);
+    let pts = xcorners(&b);
+    detect_in(img, &b, &pts, spec)
+}
+
+pub fn detect_from_points(img: &GrayImage, pts: &[[f64; 2]], spec: &BoardSpec) -> Option<Corners> {
+    if img.width < 32 || img.height < 32 {
+        return None;
+    }
+    detect_in(img, &blur(img, 1.2), pts, spec)
+}
+
+fn detect_in(img: &GrayImage, b: &FImg, pts: &[[f64; 2]], spec: &BoardSpec) -> Option<Corners> {
+    let need = spec.corner_count();
+    if pts.len() < need {
+        return None;
+    }
+    for seed in seeds(pts) {
+        let Some(cell) = grow(b, pts, seed) else { continue };
+        let Some(cell) = board_window(cell, spec) else { continue };
+        let (i0, i1, j0, j1) = bounds(&cell);
         let (ni, nj) = ((i1 - i0 + 1) as usize, (j1 - j0 + 1) as usize);
         let transpose = if (ni, nj) == (spec.cols, spec.rows) {
             false

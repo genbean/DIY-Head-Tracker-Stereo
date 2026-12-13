@@ -187,6 +187,39 @@ mod tests {
         assert!(max_err < 0.35, "max corner error {max_err} px");
     }
 
+    /// Up close, the letters of the caption printed under the board look like X-corners and sit
+    /// where the next row of corners would be. The grid used to grow into them and was then
+    /// rejected for having too many corners.
+    #[test]
+    fn detector_ignores_print_beside_the_board() {
+        let spec = BoardSpec::default();
+        let (kl, _, _) = truth();
+        let (bw, bh) = (spec.cols as f64 * spec.square_mm, spec.rows as f64 * spec.square_mm);
+        let pose = Pose { r: Rotation3::identity(), t: Vector3::new(-bw / 2.0 + 32.0, -bh / 2.0, 420.0) };
+        let plain = spec.render(&kl, &pose, 640, 480, 110.0);
+        assert!(detect(&plain, &spec).is_some(), "the plain board must be found");
+        // a row of small X marks 1.25 squares below the bottom row of corners: under 7 of the 9
+        // columns, and under all 9 (then two complete 9 × 6 blocks could be cut from the grid)
+        for marks in [1..8, 0..9] {
+            let mut img = plain.clone();
+            for i in marks.clone() {
+                let p = Vector3::new(i as f64 * spec.square_mm, (spec.rows as f64 + 0.25) * spec.square_mm, 0.0);
+                let (u, v) = kl.project(&pose.apply(&p)).unwrap();
+                for dy in -6i64..6 {
+                    for dx in -6i64..6 {
+                        let (x, y) = (u as i64 + dx, v as i64 + dy);
+                        img.data[(y * 640 + x) as usize] = if (dx < 0) != (dy < 0) { 20 } else { 235 };
+                    }
+                }
+            }
+            let c = detect(&img, &spec).unwrap_or_else(|| panic!("board missed with print under columns {marks:?}"));
+            for (p, q) in spec.object_points().iter().zip(&c) {
+                let (u, v) = kl.project(&pose.apply(p)).unwrap();
+                assert!(((u - q[0]).powi(2) + (v - q[1]).powi(2)).sqrt() < 0.5, "corner off the board ({marks:?})");
+            }
+        }
+    }
+
     #[test]
     fn detector_handles_upside_down_board() {
         let spec = BoardSpec::default();

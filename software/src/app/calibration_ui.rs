@@ -14,18 +14,37 @@ use stereo_headtracker::pipeline::{Cmd, Shared};
 use stereo_headtracker::settings::{self, log};
 use std::path::PathBuf;
 
-/// Write the printable boards (if missing) and return their folder.
+/// File name part of the printable boards: always the nominal 25 mm squares they are printed
+/// with (the measured square size only corrects for printer scaling).
+pub fn board_tag(spec: &BoardSpec) -> String {
+    format!("{}x{}_25mm", spec.cols, spec.rows)
+}
+
+/// Write the printable boards (once per run, so older files get this version's print settings)
+/// and return their folder.
 pub fn boards_dir(spec: &BoardSpec) -> anyhow::Result<PathBuf> {
+    static WRITTEN: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
     let d = settings::app_data_dir().join("boards");
     std::fs::create_dir_all(&d)?;
-    let tag = format!("{}x{}_{}mm", spec.cols, spec.rows, spec.square_mm.round());
+    let tag = board_tag(spec);
     let a4 = d.join(format!("checkerboard_{tag}_A4.pdf"));
-    if !a4.exists() {
-        // always print at the nominal 25 mm; the square size field corrects for printer scaling
+    let mut written = WRITTEN.lock().unwrap();
+    if *written != Some((spec.cols, spec.rows)) || !a4.exists() {
         let s = BoardSpec { square_mm: 25.0, ..*spec };
-        s.write_pdf(&a4, 297.0, 210.0, "A4 landscape")?;
-        s.write_pdf(&d.join(format!("checkerboard_{tag}_Letter.pdf")), 279.4, 215.9, "US Letter landscape")?;
-        s.write_png(&d.join(format!("checkerboard_{tag}_300dpi.png")), 300.0, 10.0)?;
+        let files: [(PathBuf, Box<dyn Fn(&std::path::Path) -> anyhow::Result<()>>); 3] = [
+            (a4.clone(), Box::new(move |p| s.write_pdf(p, 297.0, 210.0, "A4 landscape"))),
+            (d.join(format!("checkerboard_{tag}_Letter.pdf")), Box::new(move |p| s.write_pdf(p, 279.4, 215.9, "US Letter landscape"))),
+            (d.join(format!("checkerboard_{tag}_300dpi.png")), Box::new(move |p| s.write_png(p, 300.0, 10.0))),
+        ];
+        for (path, write) in files {
+            // a file open in a PDF viewer can't be replaced: keep the old one then
+            if let Err(e) = write(&path) {
+                if !path.exists() {
+                    return Err(e);
+                }
+            }
+        }
+        *written = Some((spec.cols, spec.rows));
     }
     Ok(d)
 }
@@ -261,12 +280,12 @@ fn steps(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
 
 fn step1(app: &mut App, ui: &mut egui::Ui) {
     {
-        you(ui, "Print the board at 100 % (\"Actual size\", not \"Fit to page\"). Glue or tape it completely flat to stiff card or foam board: a wavy board spoils the calibration.");
+        you(ui, "Print the board at 100 % (\"Actual size\", not \"Fit\" or \"Shrink to printable area\"). Glue or tape it completely flat to stiff card or foam board: a wavy board spoils the calibration.");
         the_app(ui, "Made the board files: open one below.");
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| match boards_dir(&app.settings.board) {
             Ok(d) => {
-                let tag = format!("{}x{}_25mm", app.settings.board.cols, app.settings.board.rows);
+                let tag = board_tag(&app.settings.board);
                 if ui.button("Open A4 PDF").clicked() {
                     open(&d.join(format!("checkerboard_{tag}_A4.pdf")));
                 }
@@ -282,12 +301,35 @@ fn step1(app: &mut App, ui: &mut egui::Ui) {
             }
         });
         ui.add_space(4.0);
+        let across = app.settings.board.cols + 1;
         form(ui, "board", SIDE_LABEL_W, |ui| {
             row(ui, "Measured square size", |ui| {
                 ui.add(egui::DragValue::new(&mut app.settings.board.square_mm).range(5.0..=100.0).speed(0.01).suffix(" mm").max_decimals(2));
             });
+            row(ui, &format!("or {across} squares across"), |ui| {
+                let sq = &mut app.settings.board.square_mm;
+                let mut mm = *sq * across as f64;
+                let mut inch = mm / 25.4;
+                let a = ui.add(egui::DragValue::new(&mut mm).range(50.0..=1000.0).speed(0.1).suffix(" mm").max_decimals(1));
+                ui.label("=");
+                let b = ui.add(egui::DragValue::new(&mut inch).range(2.0..=40.0).speed(0.01).suffix(" in").max_decimals(4));
+                if a.changed() {
+                    *sq = mm / across as f64;
+                } else if b.changed() {
+                    *sq = inch * 25.4 / across as f64;
+                }
+            });
         });
-        hint(ui, "Optional: measure 10 squares along the long side with a ruler and divide by 10. It only affects distances (how far you move), not angles. Leave 25 mm if the print is true to size.");
+        hint(
+            ui,
+            &format!(
+                "Measure the {across} squares along the long side with a ruler, in mm or inches. True to size it's {:.0} mm ({:.2} in). \
+                 If your printer shrank it, enter what you measured: the calibration is then just as accurate. \
+                 It only affects distances (how far you move), not angles.",
+                across as f64 * 25.0,
+                across as f64 * 25.0 / 25.4
+            ),
+        );
     }
 }
 

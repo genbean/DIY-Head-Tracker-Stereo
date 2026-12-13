@@ -99,9 +99,10 @@ impl BoardSpec {
             self.cols, self.rows, self.square_mm
         );
         let line2 = format!(
-            "Print at 100% / Actual size. Check: {} squares across should measure {:.0} mm. Glue flat to card or board.",
+            "Print at Actual size / 100% (not Fit or Shrink). Check: {} squares across = {:.0} mm ({:.2} in). If not, enter what you measure in the app.",
             self.cols + 1,
-            bw
+            bw,
+            bw / 25.4
         );
         let ty = (y0 + bh + 9.0) * pt;
         content.push_str(&format!(
@@ -115,7 +116,8 @@ impl BoardSpec {
         ));
 
         let objs = [
-            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            // PrintScaling /None: viewers that honour it (Acrobat and Reader) open the print dialog at Actual size
+            "<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >> >>".to_string(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
             format!(
                 "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {:.3} {:.3}] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",

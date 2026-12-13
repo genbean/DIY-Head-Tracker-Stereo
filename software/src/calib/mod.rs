@@ -261,4 +261,26 @@ mod tests {
         let pdf = std::fs::read(dir.join("a4.pdf")).unwrap();
         assert!(pdf.starts_with(b"%PDF") && pdf.ends_with(b"%%EOF\n"));
     }
+
+    /// US Letter: the page is exactly 11 x 8.5 in, squares exactly 25 mm, the viewer is asked
+    /// not to scale it, and the check line gives inches too.
+    #[test]
+    fn letter_pdf_is_true_to_size() {
+        let dir = std::env::temp_dir().join("sht_board_test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("letter.pdf");
+        BoardSpec::default().write_pdf(&path, 279.4, 215.9, "US Letter landscape").unwrap();
+        let pdf = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert!(pdf.contains("/MediaBox [0 0 792.000 612.000]"));
+        assert!(pdf.contains("/PrintScaling /None"));
+        assert!(pdf.contains("10 squares across = 250 mm (9.84 in)"));
+        let squares: Vec<&str> = pdf.lines().filter(|l| l.ends_with(" re")).collect();
+        assert_eq!(squares.len(), 35); // half of 10 x 7
+        assert!(squares.iter().all(|l| l.contains(" 70.866 70.866 re")), "25 mm = 70.866 pt");
+        // the board spans 10 squares and sits inside the page with room for printer margins
+        let xs: Vec<f64> = squares.iter().map(|l| l.split(' ').next().unwrap().parse().unwrap()).collect();
+        let (lo, hi) = (xs.iter().cloned().fold(f64::MAX, f64::min), xs.iter().cloned().fold(f64::MIN, f64::max) + 70.866);
+        assert!(((hi - lo) / 72.0 * 25.4 - 250.0).abs() < 0.01);
+        assert!(lo > 36.0 && 792.0 - hi > 36.0, "half-inch margins");
+    }
 }

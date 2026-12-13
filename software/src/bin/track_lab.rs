@@ -3,18 +3,21 @@
 //! what matters in use: how much of each clip is tracked, why tracking is lost, how far the
 //! head can turn before it is lost, and the fast spikes (blinks) in the filtered output.
 //!
-//! Usage: track_lab CALIBRATION.json MODEL_CLIP CLIP... [--cpu] [--csv DIR]
+//! Usage: track_lab CALIBRATION.json MODEL_CLIP CLIP... [--cpu] [--csv DIR] [--only NAME;NAME]
+//!                  [--losses] [--dump DIR [--frames A-B]]
 //!   The head model is built once from the start of MODEL_CLIP (a still head looking at the
 //!   screen) and every configuration starts each clip from that model.
+//!   --dump saves the crop each lens's landmark model saw (name: frame, lens, face score).
 //!   e.g. track_lab testdata/real/calibration.json testdata/real/blink testdata/real/blink testdata/real/yaw
 
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use stereo_headtracker::calib::StereoCalibration;
-use stereo_headtracker::face::{FaceTracker, Provider, DEFAULT_KEEP_THRESHOLD, DEFAULT_ROI_DEADZONE};
-use stereo_headtracker::filter::OneEuro;
-use stereo_headtracker::imgproc::load_gray;
+use stereo_headtracker::capture::GrayImage;
+use stereo_headtracker::face::{FaceTracker, LandmarkResult, Provider, DEFAULT_KEEP_THRESHOLD, DEFAULT_ROI_DEADZONE};
+use stereo_headtracker::filter::{OneEuro, BLINK_FADE_S};
+use stereo_headtracker::imgproc::{crop_to_nchw, load_gray, stretch_contrast, RotatedRect};
 use stereo_headtracker::pose::{to_6dof, HeadModel, Rig};
 use stereo_headtracker::settings::Settings;
 use stereo_headtracker::source::list_replay_pairs;
@@ -46,6 +49,15 @@ struct Config {
     opts: fn() -> TrackOptions,
 }
 
+/// The app's settings.
+const AFTER: Config = Config {
+    name: "after",
+    deadzone: DEFAULT_ROI_DEADZONE,
+    keep: DEFAULT_KEEP_THRESHOLD,
+    stretch: true,
+    opts: TrackOptions::default,
+};
+
 #[derive(Default)]
 struct Run {
     /// Raw and filtered 6DOF per frame (None = lost; held frames repeat the output).
@@ -73,7 +85,31 @@ fn lost_kind(l: &Lost) -> &'static str {
     }
 }
 
-fn run(cfg: &Config, provider: Provider, rig: &Rig, model: &HeadModel, c: &Clip) -> Result<Run> {
+/// Save what the landmark model saw in one lens: its crop (contrast-stretched, as the model gets
+/// it), with the landmarks drawn when it found a face. The file name has the face score.
+fn dump_crop(dir: &Path, frame: usize, v: usize, img: &GrayImage, roi: &RotatedRect, lm: Option<&LandmarkResult>, presence: f32, seeded: bool) -> Result<()> {
+    const N: usize = 256;
+    std::fs::create_dir_all(dir)?;
+    let mut buf = vec![0f32; 3 * N * N];
+    crop_to_nchw(img, roi, N, 1.0 / 255.0, 0.0, &mut buf);
+    stretch_contrast(&mut buf, N);
+    let mut out = GrayImage { width: N as u32, height: N as u32, data: buf[..N * N].iter().map(|v| (v * 255.0) as u8).collect() };
+    if let Some(l) = lm {
+        let (s, c) = roi.angle.sin_cos();
+        for p in &l.points[..468] {
+            let (dx, dy) = (p[0] - roi.cx, p[1] - roi.cy);
+            let (a, b) = (dx * c + dy * s, -dx * s + dy * c);
+            let (u, w) = ((a / roi.size + 0.5) * N as f32, (b / roi.size + 0.5) * N as f32);
+            if u >= 0.0 && w >= 0.0 && (u as usize) < N && (w as usize) < N {
+                out.data[w as usize * N + u as usize] = 255;
+            }
+        }
+    }
+    let name = format!("{frame:04}_{}_{presence:.2}{}.png", ["L", "R"][v], if seeded { "_seeded" } else { "" });
+    out.save_png(&dir.join(name))
+}
+
+fn run(cfg: &Config, provider: Provider, rig: &Rig, model: &HeadModel, c: &Clip, dump: Option<&(PathBuf, (usize, usize))>) -> Result<Run> {
     let mut ft = FaceTracker::new(&stereo_headtracker::settings::model_dir(), provider, 2)?;
     ft.roi_deadzone = cfg.deadzone;
     ft.keep_threshold = cfg.keep;
@@ -85,9 +121,17 @@ fn run(cfg: &Config, provider: Provider, rig: &Rig, model: &HeadModel, c: &Clip)
     let mut filters: [OneEuro; 6] = Default::default();
     let mut r = Run::default();
     let mut last_out = None;
-    for (lp, rp) in &c.pairs {
+    for (k, (lp, rp)) in c.pairs.iter().enumerate() {
         let (l, rr) = (load_gray(lp, None)?, load_gray(rp, None)?);
         let res = ft.process(&[&l, &rr])?;
+        if let Some((dir, (from, to))) = dump.filter(|d| k >= d.1 .0 && k <= d.1 .1) {
+            let _ = (from, to);
+            for (v, img) in [&l, &rr].into_iter().enumerate() {
+                if let Some(roi) = ft.used_crop(v) {
+                    dump_crop(dir, k, v, img, &roi, res[v].as_ref(), ft.presence[v], ft.seeded[v])?;
+                }
+            }
+        }
         let st = ht.step(rig, &o, [&l, &rr], [res[0].as_ref(), res[1].as_ref()], c.period);
         if st.freeze_crops {
             ft.keep_crops();
@@ -95,13 +139,20 @@ fn run(cfg: &Config, provider: Provider, rig: &Rig, model: &HeadModel, c: &Clip)
         if st.refind_face {
             ft.reset();
         }
+        ft.guide(&st.guides);
         r.eyes.push((st.eyes.narrowed, st.eyes.blink));
         r.presence.push([ft.presence[0], ft.presence[1]]);
-        r.why.push(match &st.outcome {
-            Outcome::Tracked(sol) => format!("{} rms {:.2}", if sol.views[0] && sol.views[1] { "both" } else { "one lens" }, sol.rms_px),
-            Outcome::Held => "blink".into(),
-            Outcome::Lost(l) => l.to_string(),
-        });
+        let lens = |v: usize| if ft.seeded[v] { " crop from the pose" } else { "" };
+        r.why.push(format!(
+            "{} | L{} | R{}",
+            match &st.outcome {
+                Outcome::Tracked(sol) => format!("{} rms {:.2}", if sol.views[0] && sol.views[1] { "both" } else { "one lens" }, sol.rms_px),
+                Outcome::Held => "blink".into(),
+                Outcome::Lost(l) => l.to_string(),
+            },
+            lens(0),
+            lens(1)
+        ));
         match st.outcome {
             Outcome::Tracked(sol) => {
                 let d = to_6dof(&sol.pose, ht.model().unwrap());
@@ -113,8 +164,16 @@ fn run(cfg: &Config, provider: Provider, rig: &Rig, model: &HeadModel, c: &Clip)
                 last_out = Some(y);
             }
             Outcome::Held => {
+                // the view carries on the way it was going, as in the app
                 r.held += 1;
                 r.raw.push(None);
+                if let Some(y) = last_out.as_mut() {
+                    for (a, f) in filters.iter_mut().enumerate() {
+                        if let Some(v) = f.coast(c.period, BLINK_FADE_S) {
+                            y[a] = v;
+                        }
+                    }
+                }
                 r.out.push(last_out);
             }
             Outcome::Lost(l) => {
@@ -175,7 +234,16 @@ fn longest_gap(v: &[Option<[f64; 6]>]) -> usize {
 fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().collect();
     let pos: Vec<&String> =
-        a.iter().enumerate().skip(1).filter(|(i, x)| !x.starts_with("--") && !["--csv", "--only", "--truth"].contains(&a[i - 1].as_str())).map(|(_, x)| x).collect();
+        a.iter().enumerate().skip(1).filter(|(i, x)| !x.starts_with("--") && !["--csv", "--only", "--truth", "--dump", "--frames"].contains(&a[i - 1].as_str())).map(|(_, x)| x).collect();
+    // --dump DIR [--frames A-B]: save the crop each lens's landmark model saw, with its landmarks
+    let dump_dir = a.iter().position(|x| x == "--dump").and_then(|i| a.get(i + 1)).map(PathBuf::from);
+    let frames: (usize, usize) = a
+        .iter()
+        .position(|x| x == "--frames")
+        .and_then(|i| a.get(i + 1))
+        .and_then(|f| f.split_once('-'))
+        .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))
+        .unwrap_or((0, usize::MAX));
     let cal = StereoCalibration::load(Path::new(pos.first().context("calibration json")?.as_str()))?;
     let provider = if a.iter().any(|x| x == "--cpu") { Provider::Cpu } else { Provider::DirectMl };
     let csv_dir = a.iter().position(|x| x == "--csv").and_then(|i| a.get(i + 1)).map(PathBuf::from);
@@ -205,13 +273,14 @@ fn main() -> Result<()> {
 
     let configs = [
         Config { name: "before", deadzone: 0.0, keep: 0.5, stretch: false, opts: TrackOptions::plain },
-        Config { name: "after", deadzone: DEFAULT_ROI_DEADZONE, keep: DEFAULT_KEEP_THRESHOLD, stretch: true, opts: TrackOptions::default },
-        // one change taken out at a time (run with --only "after,")
-        Config { name: "after, with model growth", deadzone: DEFAULT_ROI_DEADZONE, keep: DEFAULT_KEEP_THRESHOLD, stretch: true, opts: || TrackOptions { grow_model: true, ..TrackOptions::default() } },
-        Config { name: "after, dead zone 1.5 %", deadzone: 0.015, keep: DEFAULT_KEEP_THRESHOLD, stretch: true, opts: TrackOptions::default },
-        Config { name: "after, no stretch", deadzone: DEFAULT_ROI_DEADZONE, keep: DEFAULT_KEEP_THRESHOLD, stretch: false, opts: TrackOptions::default },
-        Config { name: "after, no dead zone", deadzone: 0.0, keep: DEFAULT_KEEP_THRESHOLD, stretch: true, opts: TrackOptions::default },
-        Config { name: "after, no blink guard", deadzone: DEFAULT_ROI_DEADZONE, keep: DEFAULT_KEEP_THRESHOLD, stretch: true, opts: || TrackOptions { blink_guard: false, ..TrackOptions::default() } },
+        Config { name: "after", ..AFTER },
+        // one change taken out at a time (run with --only "after;after, no ...")
+        Config { name: "after, with model growth", opts: || TrackOptions { grow_model: true, ..TrackOptions::default() }, ..AFTER },
+        Config { name: "after, dead zone 1.5 %", deadzone: 0.015, ..AFTER },
+        Config { name: "after, no stretch", stretch: false, ..AFTER },
+        Config { name: "after, no dead zone", deadzone: 0.0, ..AFTER },
+        Config { name: "after, no blink guard", opts: || TrackOptions { blink_guard: false, ..TrackOptions::default() }, ..AFTER },
+        Config { name: "after, no pose crops", opts: || TrackOptions { pose_crops: false, ..TrackOptions::default() }, ..AFTER },
     ];
     // ground truth (make_testdata's face_truth.csv): yaw + = turn left there, opentrack's + = right
     let truth: Option<Vec<(f64, f64)>> = a.iter().position(|x| x == "--truth").and_then(|i| a.get(i + 1)).map(|f| {
@@ -230,9 +299,10 @@ fn main() -> Result<()> {
         println!("| config | tracked | held (blink) | one lens | lost (why) | longest loss | yaw range | pitch range | z range cm | spikes out: y z mm, pitch roll deg | jitter out: x y z mm, yaw pitch roll deg | model pts |");
         println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
         let only = a.iter().position(|x| x == "--only").and_then(|i| a.get(i + 1));
-        // --only NAME[,NAME...]: exact configuration names
-        for cfg in configs.iter().filter(|c| only.is_none_or(|o| o.split(',').any(|n| n.trim() == c.name))) {
-            let r = run(cfg, provider, &rig, &model, c)?;
+        // --only NAME[;NAME...]: exact configuration names (they have commas in them)
+        for cfg in configs.iter().filter(|c| only.is_none_or(|o| o.split(';').any(|n| n.trim() == c.name))) {
+            let dump = dump_dir.as_ref().map(|d| (d.join(&c.name).join(cfg.name.replace([',', ' ', '%'], "_")), frames));
+            let r = run(cfg, provider, &rig, &model, c, dump.as_ref())?;
             let tracked = r.raw.iter().filter(|p| p.is_some()).count();
             let range = |a: usize| {
                 let v: Vec<f64> = r.raw.iter().flatten().map(|p| p[a]).collect();

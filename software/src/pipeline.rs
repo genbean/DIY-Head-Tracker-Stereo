@@ -8,7 +8,7 @@ use crate::calib::guide::{self, assess, guidance, live_check, Assessment, Covera
 use crate::calib::{self, BoardSpec, Corners, DistModel, StereoCalibration};
 use crate::capture::{CameraControl, GrayImage};
 use crate::face::{FaceTracker, Provider};
-use crate::filter::OneEuro;
+use crate::filter::{OneEuro, BLINK_FADE_S};
 use crate::game::{GameOutput, GameProtocol};
 use crate::mapping::map_all;
 use crate::output::UdpOut;
@@ -917,6 +917,7 @@ impl Worker {
         if step.refind_face {
             tracker.reset();
         }
+        tracker.guide(&step.guides);
         match &step.recenter {
             Some(RecenterEvent::Done { points }) => {
                 log(format!("recentered: {points} model points"));
@@ -952,8 +953,17 @@ impl Worker {
                 sh.track.rms_px = sol.rms_px;
                 sh.track.inliers = sol.inliers;
             }
-            // a blink: keep sending the pose from before it
-            (Outcome::Held, _) => held = true,
+            // a blink: the view carries on the way it was going (without the filter, it holds)
+            (Outcome::Held, _) => {
+                held = true;
+                if self.settings.filter_enabled {
+                    for a in 0..6 {
+                        if let Some(y) = self.filters[a].coast(dt, BLINK_FADE_S) {
+                            self.last_out[a] = if self.settings.invert[a] { -y } else { y };
+                        }
+                    }
+                }
+            }
             (Outcome::Lost(l), _) => lost_reason = describe_loss(l, presence),
             (Outcome::Tracked(_), None) => {}
         }

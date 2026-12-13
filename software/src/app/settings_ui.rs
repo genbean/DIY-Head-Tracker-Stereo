@@ -310,6 +310,10 @@ fn recenter_key(app: &mut App, ui: &mut egui::Ui) {
         });
         ui.add_space(4.0);
         hint(ui, "Works in any window, including the game, and the game still receives the key.");
+        let n = stereo_headtracker::hotkey::reinstalls();
+        if n > 0 {
+            hint(ui, format!("Windows stopped passing keys to this app {n} time(s); it was put back each time (see the log)."));
+        }
     });
 }
 

@@ -8,7 +8,7 @@
 //! input that they didn't.
 
 use crate::settings::{log, Binding, MouseButton};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
@@ -28,6 +28,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 const WATCH_MS: u32 = 500;
 const LOST_AFTER_MS: u32 = 1000;
 
+/// A key-down this long after the last one for the same key is a new press, not auto-repeat
+/// (Windows repeats a held key after at most 1 s, then at least 2.5 times a second).
+const REPEAT_GAP_MS: u32 = 1100;
+
 struct Hooks {
     binding: Mutex<Option<Binding>>,
     toggle: Mutex<Option<Binding>>,
@@ -35,7 +39,8 @@ struct Hooks {
     learning: AtomicBool,
     learned: Mutex<Option<Binding>>,
     presses: AtomicU64,
-    down: Mutex<HashSet<u32>>,
+    /// Keys down now, with the GetTickCount of their last key-down (first or auto-repeat).
+    down: Mutex<HashMap<u32, u32>>,
     /// Wakes the thread that asks for a repaint (never called from inside a hook).
     notify: Mutex<Option<Sender<()>>>,
     /// GetTickCount of the last event either hook saw.
@@ -55,7 +60,7 @@ fn hooks() -> &'static Hooks {
         learning: AtomicBool::new(false),
         learned: Mutex::new(None),
         presses: AtomicU64::new(0),
-        down: Mutex::new(HashSet::new()),
+        down: Mutex::new(HashMap::new()),
         notify: Mutex::new(None),
         last_event: AtomicU32::new(0),
         reinstalls: AtomicU64::new(0),
@@ -99,9 +104,12 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
         let msg = wparam.0 as u32;
         let vk = kb.vkCode;
         if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
-            // ignore auto-repeat: only the first key-down of a press counts
-            let first = hooks().down.lock().unwrap().insert(vk);
-            if first {
+            // ignore auto-repeat: only the first key-down of a press counts. A key whose key-up
+            // never came (the hooks were out when it was let go) isn't held for ever: auto-repeat
+            // comes at least every second, so a key-down after a longer gap is a new press.
+            let now = kb.time;
+            let last = hooks().down.lock().unwrap().insert(vk, now);
+            if last.is_none_or(|t| now.wrapping_sub(t) > REPEAT_GAP_MS) {
                 fire(Binding::Key(vk));
             }
         } else if msg == WM_KEYUP || msg == WM_SYSKEYUP {
@@ -197,6 +205,8 @@ pub fn start(repaint: impl Fn() + Send + 'static) {
                     if n <= 5 || n % 100 == 0 {
                         log(format!("input hooks stopped seeing input (Windows removed them?): put back ({n} times so far)"));
                     }
+                    // key-ups were missed while they were out
+                    hooks().down.lock().unwrap().clear();
                     install(&mut installed);
                 }
                 continue;

@@ -15,6 +15,7 @@ use crate::blink::{EyeGuard, EyeState, EYE_POINTS};
 use crate::capture::GrayImage;
 use crate::face::{regions, LandmarkResult};
 use crate::geom::Pose;
+use crate::imgproc::RotatedRect;
 use crate::pose::{initial_pose, HeadModel, PoseSolver, ReferenceBuilder, Rig};
 use nalgebra::Vector3;
 use std::collections::HashMap;
@@ -36,6 +37,8 @@ pub struct TrackOptions {
     pub grow_model: bool,
     /// Allow larger fit errors (in pixels) when the face is near.
     pub scaled_fit: bool,
+    /// Give a lens that has lost the face a crop placed by the head pose (`Step::crops`).
+    pub pose_crops: bool,
 }
 
 impl TrackOptions {
@@ -52,7 +55,7 @@ impl TrackOptions {
     /// The tracker as it was before blink handling, one-lens solving, model growth and the
     /// distance-scaled fit check (for comparisons).
     pub fn plain() -> Self {
-        TrackOptions { blink_guard: false, one_lens: false, grow_model: false, scaled_fit: false, ..Self::default() }
+        TrackOptions { blink_guard: false, one_lens: false, grow_model: false, scaled_fit: false, pose_crops: false, ..Self::default() }
     }
 }
 
@@ -70,6 +73,7 @@ impl Default for TrackOptions {
             // docs/reports/real_tracking.md
             grow_model: false,
             scaled_fit: true,
+            pose_crops: true,
         }
     }
 }
@@ -138,8 +142,84 @@ pub struct Step {
     pub freeze_crops: bool,
     /// The landmarks haven't fitted the face for a while: drop the crops and detect the face again.
     pub refind_face: bool,
+    /// Where the face is in each lens by the head pose (this frame's, or the last one), for
+    /// [`crate::face::FaceTracker::guide`].
+    pub guides: [Guide; 2],
     pub refine_ms: f64,
     pub pose_ms: f64,
+}
+
+pub use crate::face::Guide;
+
+/// Where the landmark model's crop sits on the head, learnt while tracking well: its centre in
+/// model coordinates and its size in mm, so the crop can be placed from the head pose.
+#[derive(Clone, Copy, Debug)]
+struct CropModel {
+    centre: Vector3<f64>,
+    size_mm: f64,
+    samples: usize,
+}
+
+impl CropModel {
+    /// Learn from a lens's crop for the next frame (`LandmarkResult::next_roi`), with the pose.
+    fn learn(me: &mut Option<CropModel>, rig: &Rig, pose: &Pose, v: usize, roi: &RotatedRect) {
+        let cam = if v == 0 { &rig.left } else { &rig.right };
+        let to_lens = |p: Vector3<f64>| if v == 0 { p } else { rig.right_from_left.apply(&p) };
+        let z = to_lens(pose.t).z;
+        if z < 50.0 {
+            return;
+        }
+        let (x, y) = cam.undistort(roi.cx as f64, roi.cy as f64);
+        let mut p = Vector3::new(x * z, y * z, z);
+        if v == 1 {
+            p = rig.right_from_left.inverse().apply(&p);
+        }
+        let centre = pose.inverse().apply(&p);
+        let size_mm = roi.size as f64 * z / cam.f();
+        match me {
+            None => *me = Some(CropModel { centre, size_mm, samples: 1 }),
+            Some(c) => {
+                c.samples += 1;
+                let a = (1.0 / c.samples as f64).max(0.05);
+                c.centre += (centre - c.centre) * a;
+                c.size_mm += (size_mm - c.size_mm) * a;
+            }
+        }
+    }
+
+    /// The crop in lens `v` for the head at `pose`.
+    fn crop(&self, rig: &Rig, m: &HeadModel, pose: &Pose, v: usize, image: (u32, u32)) -> Option<RotatedRect> {
+        let cam = if v == 0 { &rig.left } else { &rig.right };
+        let to_lens = |p: &Vector3<f64>| {
+            let x = pose.apply(p);
+            if v == 0 {
+                x
+            } else {
+                rig.right_from_left.apply(&x)
+            }
+        };
+        let c = to_lens(&self.centre);
+        if c.z < 50.0 {
+            return None;
+        }
+        let (u, w) = cam.project(&c)?;
+        if u < 0.0 || w < 0.0 || u > image.0 as f64 || w > image.1 as f64 {
+            return None;
+        }
+        // the eye line (outer eye corners), as the landmark model's own crop is turned
+        let at = |i: usize| m.indices.iter().position(|&k| k == i).map(|k| m.points[k]);
+        let (a, b) = match (at(33), at(263)) {
+            (Some(a), Some(b)) => (a, b),
+            _ => (Vector3::new(-40.0, 0.0, 0.0), Vector3::new(40.0, 0.0, 0.0)),
+        };
+        let (pa, pb) = (cam.project(&to_lens(&a))?, cam.project(&to_lens(&b))?);
+        Some(RotatedRect {
+            cx: u as f32,
+            cy: w as f32,
+            size: (self.size_mm * cam.f() / c.z) as f32,
+            angle: ((pb.1 - pa.1).atan2(pb.0 - pa.0)) as f32,
+        })
+    }
 }
 
 /// Largest acceptable reprojection rms: 8 px, or more when the face is near, where the same
@@ -195,7 +275,15 @@ pub struct HeadTracker {
     pub grown: usize,
     /// Consecutive frames with landmarks that didn't give a pose.
     bad_fits: usize,
+    /// Where the landmark crop sits on the head (for crops from the pose).
+    crop: Option<CropModel>,
+    /// The last pose that fitted closely in both lenses, and frames since.
+    trusted: Option<(Pose, usize)>,
 }
+
+/// Frames a trusted pose makes the face in a crop placed from the pose count as followed on
+/// ([`Guide::sure`]). After that (a long loss), it must be clearly a face, as a new one.
+const TRUST_FRAMES: usize = 30;
 
 /// Look for the face afresh after this many frames of landmarks that don't fit it.
 const REFIND_AFTER: usize = 30;
@@ -232,10 +320,40 @@ impl HeadTracker {
         self.builder = None;
         self.growing.clear();
         self.grown = 0;
+        self.crop = None;
+        self.trusted = None;
     }
 
     /// One frame. `dt` is the time since the last frame (s).
     pub fn step(&mut self, rig: &Rig, o: &TrackOptions, img: [&GrayImage; 2], lm: [Option<&LandmarkResult>; 2], dt: f64) -> Step {
+            let mut step = self.step_pose(rig, o, img, lm, dt);
+        self.trusted = self.trusted.filter(|t| t.1 < TRUST_FRAMES).map(|(p, age)| (p, age + 1));
+        if let Outcome::Tracked(s) = &step.outcome {
+            // a pose to trust, and to learn where the crop sits on the head from: both lenses, a
+            // close fit; not one that only fitted loosely, or one lens, where landmarks guessed by
+            // the face model (a face turned nearly side-on) can lead it astray
+            let limit = if o.scaled_fit { fit_limit_px(rig, s.pose.t.z) } else { 8.0 };
+            if s.views[0] && s.views[1] && s.rms_px < 0.5 * limit && !step.eyes.narrowed {
+                self.trusted = Some((s.pose, 0));
+                for v in 0..2 {
+                    if let Some(l) = lm[v] {
+                        CropModel::learn(&mut self.crop, rig, &s.pose, v, &l.next_roi());
+                    }
+                }
+            }
+        }
+        if o.pose_crops {
+            if let (Some(c), Some(m)) = (self.crop.filter(|c| c.samples >= 10), &self.model) {
+                let size = (img[0].width, img[0].height);
+                for v in 0..2 {
+                    step.guides[v] = Guide { crop: self.last_pose.as_ref().and_then(|p| c.crop(rig, m, p, v, size)), sure: self.trusted.is_some() };
+                }
+            }
+        }
+        step
+    }
+
+    fn step_pose(&mut self, rig: &Rig, o: &TrackOptions, img: [&GrayImage; 2], lm: [Option<&LandmarkResult>; 2], dt: f64) -> Step {
         let mut step = Step {
             outcome: Outcome::Lost(Lost::NoFace { left: lm[0].is_none(), right: lm[1].is_none() }),
             eyes: EyeState::default(),
@@ -243,6 +361,7 @@ impl HeadTracker {
             recenter: None,
             freeze_crops: false,
             refind_face: false,
+            guides: Default::default(),
             refine_ms: 0.0,
             pose_ms: 0.0,
         };
@@ -279,6 +398,9 @@ impl HeadTracker {
                             self.model = Some(m);
                             self.growing.clear();
                             self.grown = 0;
+                            // (in the old model's coordinates)
+                            self.crop = None;
+                            self.trusted = None;
                         }
                         None => step.recenter = Some(RecenterEvent::Failed),
                     }

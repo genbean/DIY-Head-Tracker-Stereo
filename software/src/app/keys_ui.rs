@@ -420,10 +420,11 @@ fn profile_rules(app: &mut App, ui: &mut egui::Ui, st: &Status, pose: &[f64; 6])
         });
         hint(
             ui,
-            "Hold: the key stays down while your head is past the point (leaning, hold-to-crouch). \
+            "A rule fires once your head is that far from where you recentered, in its direction. \
+             Hold: the key stays down while your head is past it (leaning, hold-to-crouch). \
              Tap: one press going past and another coming back (for keys the game toggles). \
              A key is let go once your head is back by the margin, and always when tracking is lost. \
-             Lit rules are past their point now (shown even while sending is off, so you can try them).",
+             Lit rules are past it now (shown even while sending is off, so you can try them).",
         );
     });
 
@@ -486,7 +487,7 @@ fn profile_title(p: &GameProfile, in_front: bool) -> String {
 fn rules(ui: &mut egui::Ui, p: &mut GameProfile, pi: usize, active: &[bool], pose: &[f64; 6], learn: &mut Option<Learn>, learning_key: &mut bool) {
     let mut remove = None;
     egui::Grid::new(("rules", pi)).num_columns(7).spacing([10.0, 8.0]).striped(true).show(ui, |ui| {
-        for h in ["", "What it does", "When", "Point", "Margin", "Key", ""] {
+        for h in ["", "What it does", "When", "How far", "Margin", "Key", ""] {
             ui.label(RichText::new(h).weak());
         }
         ui.end_row();
@@ -514,8 +515,15 @@ fn rules(ui: &mut egui::Ui, p: &mut GameProfile, pi: usize, active: &[bool], pos
             });
             let unit = AXIS_UNITS[r.axis.min(5)];
             ui.vertical(|ui| {
-                ui.add(egui::DragValue::new(&mut r.threshold).range(-90.0..=90.0).speed(0.1).max_decimals(1).suffix(unit));
-                ui.label(RichText::new(format!("now {:+.1}{unit}", pose[r.axis.min(5)])).weak().size(11.5));
+                // a distance from the centre: the direction says which side
+                let mut dist = r.threshold.abs();
+                if ui.add(egui::DragValue::new(&mut dist).range(0.0..=90.0).speed(0.1).max_decimals(1).suffix(unit)).changed() {
+                    r.threshold = dist;
+                }
+                let now = pose[r.axis.min(5)];
+                let (lo, hi) = AXIS_DIRECTIONS[r.axis.min(5)];
+                let side = if now.abs() < 0.05 { String::new() } else { format!(" {}", if now > 0.0 { hi } else { lo }) };
+                ui.label(RichText::new(format!("now {:.1}{unit}{side}", now.abs())).weak().size(11.5));
             });
             ui.add(egui::DragValue::new(&mut r.margin).range(0.0..=30.0).speed(0.1).max_decimals(1).suffix(unit));
             ui.horizontal(|ui| {

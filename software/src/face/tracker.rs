@@ -1,5 +1,6 @@
 //! Per-view face tracking: detect once, then drive the landmark crop from the previous frame's
-//! landmarks (as MediaPipe does). Re-detects when the face-presence score drops.
+//! landmarks (as MediaPipe does). Re-detects when the face-presence score drops; once there is
+//! a head pose, a lost face is looked for where the pose puts it ([`Guide`]).
 
 use super::{FaceDetector, FaceLandmarker, LandmarkResult, Provider};
 use crate::capture::GrayImage;
@@ -32,8 +33,25 @@ pub struct FaceTracker {
     used: Vec<Option<RotatedRect>>,
     /// Face-presence score in each view last frame (0 where no crop was run).
     pub presence: Vec<f32>,
+    /// Where the head pose puts the face in each view (`guide`), and how many frames in a row
+    /// its crop has failed where the face was lost.
+    guides: Vec<Guide>,
+    seed_misses: Vec<u32>,
+    /// The crop in each view came from a guide this frame.
+    pub seeded: Vec<bool>,
     pub timing: Timing,
     pub detections_run: u64,
+}
+
+/// Where the head pose puts the face in one view, from the head tracker (`track::Step::guides`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Guide {
+    /// A crop on the face, used where the face is lost instead of the face detector, which only
+    /// finds a face looking roughly at the camera.
+    pub crop: Option<RotatedRect>,
+    /// The pose is recent and was a close fit in both lenses: landmarks from the crop count as
+    /// the face at the score that keeps a face being followed, not one that finds a new face.
+    pub sure: bool,
 }
 
 /// Presence score needed to keep following a face. The landmark model's score falls below
@@ -76,6 +94,9 @@ impl FaceTracker {
             roi_deadzone: DEFAULT_ROI_DEADZONE,
             used: vec![None; views],
             presence: vec![0.0; views],
+            guides: vec![Guide::default(); views],
+            seed_misses: vec![0; views],
+            seeded: vec![false; views],
             timing: Timing::default(),
             detections_run: 0,
         })
@@ -101,14 +122,42 @@ impl FaceTracker {
         }
     }
 
+    /// The crop the landmark model saw in view `v` last frame (None where none was run).
+    pub fn used_crop(&self, v: usize) -> Option<RotatedRect> {
+        self.used.get(v).copied().flatten()
+    }
+
+    /// Where the head pose puts the face next frame, in each view. Where the face is lost, the
+    /// guide's crop is used instead of the face detector (while the guide's crops keep failing,
+    /// on every other frame, so the detector still gets a go).
+    pub fn guide(&mut self, guides: &[Guide]) {
+        for (g, n) in self.guides.iter_mut().zip(guides) {
+            *g = *n;
+        }
+    }
+
     /// Process one frame per view. Returns landmarks for each view where a face was found.
     pub fn process(&mut self, images: &[&GrayImage]) -> Result<Vec<Option<LandmarkResult>>> {
         assert_eq!(images.len(), self.rois.len());
         self.timing = Timing::default();
         self.presence.iter_mut().for_each(|p| *p = 0.0);
+        self.seeded.iter_mut().for_each(|s| *s = false);
+        let guides = std::mem::replace(&mut self.guides, vec![Guide::default(); images.len()]);
         let t0 = Instant::now();
         for (v, img) in images.iter().enumerate() {
             if self.rois[v].is_none() {
+                if let Some(s) = guides[v].crop {
+                    if self.seed_misses[v] % 2 == 0 {
+                        // followed on from the pose, if the pose is sure; else it must be clearly
+                        // a face, as one the detector found
+                        self.rois[v] = Some(s);
+                        self.tracking[v] = guides[v].sure;
+                        self.seeded[v] = true;
+                        continue;
+                    }
+                    // the detector's turn; the guide's next frame
+                    self.seed_misses[v] += 1;
+                }
                 self.tracking[v] = false;
                 self.detections_run += 1;
                 let dets = self.detector.detect(img)?;
@@ -131,15 +180,21 @@ impl FaceTracker {
         let results = self.landmarker.run(&batch)?;
         self.timing.landmark_ms = t1.elapsed().as_secs_f64() * 1e3;
         self.used = self.rois.clone();
-        for ((v, roi), r) in jobs.into_iter().zip(results) {
+        for ((v, (_, roi)), r) in jobs.into_iter().zip(results) {
             self.presence[v] = r.presence;
             // a face found by the detector must be clearly a face; one already being followed
             // may score lower (turned, tilted or near) and still give usable landmarks
             let need = if self.tracking[v] { self.keep_threshold } else { self.presence_threshold };
-            self.tracking[v] = r.presence >= need;
-            if r.presence >= need {
+            let found = r.presence >= need;
+            self.tracking[v] = found;
+            if found {
+                self.seed_misses[v] = 0;
+            } else if self.seeded[v] {
+                self.seed_misses[v] += 1;
+            }
+            if found {
                 let next = r.next_roi();
-                self.rois[v] = Some(if self.roi_deadzone > 0.0 { settle_roi(&roi.1, &next, self.roi_deadzone) } else { next });
+                self.rois[v] = Some(if self.roi_deadzone > 0.0 { settle_roi(&roi, &next, self.roi_deadzone) } else { next });
                 out[v] = Some(r);
             } else {
                 self.rois[v] = None;

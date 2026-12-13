@@ -580,6 +580,15 @@ impl eframe::App for App {
             }
         }
         keys_ui::take_learned(self);
+        if self.learning_key || self.learn.is_some() {
+            // the key being set must not also press the focused button ("Set..." again on Enter
+            // or Space, which would start waiting for a key all over again)
+            ui.ctx().memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
+        }
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
             self.top_bar(ui);

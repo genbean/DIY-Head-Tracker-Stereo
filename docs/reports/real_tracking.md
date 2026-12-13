@@ -81,6 +81,33 @@ The remaining lost frames are beyond what the face model can see. The face is st
 
 During large turns, z jitter (about 0.6 mm) is higher than facing the screen: the frames at the extremes and those from one lens are noisier. Facing the screen it is lower than before. Once the IR LEDs light the face evenly, the dark-face problem should mostly go away.
 
+## Second round: crops from the pose, and blinks mid-turn
+
+In use the face was still lost at about 55° of turn and looking down at the desk, often in one lens first, and a blink during a turn made the view stop and jump.
+
+**Why the face was lost.** `track_lab --dump` saves the crop the face model saw in each lens. A lens whose face score falls below 0.1 drops its crop, and only the face detector could find the face again. The detector only finds a face looking roughly at the camera, so that lens stayed lost while the other one still saw the face.
+
+**Crops from the pose.** While tracking well, the tracker learns where the face model's crop sits on the head: its centre in head coordinates and its size in mm. A lens that has lost the face then gets a crop placed by the head pose (position, distance, eye-line angle) instead of waiting for the detector. The detector still gets every other frame while the pose crops keep failing. A face found this way counts as being followed (score 0.1 is enough) only while the last close two-lens fit is under 30 frames old. After a longer loss it must be clearly a face, as a newly detected one.
+
+**Tried and dropped: moving or tightening the crop.** When the score fell, tighter crops (0.75×) moved 10–15 % sideways or up often scored 0.95–1.00 where the tracker's own crop scored 0. But the dumps showed why. For a face turned nearly side-on, the model is confident with its points on the cheek and ear. Picking the best-scoring crop sent the pose off by up to 40 cm. Checking the landmarks against the head pose didn't save it: the pose being checked against was drifting too. Checking only against close two-lens fits made the retries never fire on the turning clip, and they cost frames on the others. So they were taken out.
+
+**Blinks mid-turn.** The pose is still not measured while the eyes are shut. But the view no longer stops: it carries on at the speed the filtered output was moving, slowing with a 0.8 s time constant (`OneEuro::coast`; a blink is held 0.47 s at most). In a simulated 60°/s turn with a 0.2 s blink, the largest frame-to-frame step after the blink is under twice the turning step. Holding the pose gave 8 times.
+
+| clip | | tracked frames | lost | turn range | spikes y, z (mm) | spikes pitch, roll (°) |
+|---|---|---|---|---|---|---|
+| blink | first round | 414 + 164 held | 0 | | 0.3, 1.1 | 0.12, 0.18 |
+| | now | 414 + 164 held | 0 | | **0.2**, 1.1 | **0.10**, 0.18 |
+| yaw | first round | 473 | 221 | −65…+66° | | |
+| | now | **510** + 28 held | 156 | **−68…+70°** | | |
+| pitch | first round | 503 + 23 held | 168 | | 16.7, 11.8 | 2.43, 0.90 |
+| | now | **508** + 23 held | 163 | | **6.6**, 11.5 | **1.41**, 1.03 |
+| lean | first round | 385 + 25 held | 284 | | | |
+| | now | **402** + 25 held | 248 | | | |
+
+With more frames at the extremes of the turn, z jitter in the yaw clip is 1.3 mm (0.6 before). The synthetic clip is unchanged: yaw error 0.73° RMS, pitch 1.02°, signs right on 196 of 196 frames.
+
+The frames still lost are a face in near profile (past about ±68°) or the top of the head when looking down: no crop gets the face model to place its points right there.
+
 ## Reproducing
 
 ```

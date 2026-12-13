@@ -93,9 +93,9 @@ PIECES = {
     "sot89": ("black", "led_board"),
     "cable": ("cable", "cable"),
     "cam_pcb": ("pcb", "camera"), "cam_holders": ("black", "camera"), "usb_socket": ("steel", "camera"),
-    "cam_joints": ("solder", "camera"), "lenses": ("lens", "lenses"), "lens_glass": ("glass", "lenses"),
+    "cam_joints": ("solder", "camera"), "lenses": ("lens", "camera"), "lens_glass": ("glass", "camera"),
 }
-POD = {"case", "cover", "screws", "pin", "nut_tilt", "plunger", "led_board", "camera", "lenses", "knob_tilt"}
+POD = {"case", "cover", "screws", "pin", "nut_tilt", "plunger", "led_board", "camera", "knob_tilt"}
 MOUNT = {"frame", "dowels", "yoke", "kickstand", "knob_kick", "nut_kick"}
 
 
@@ -311,7 +311,7 @@ def main(views):
     if "pod_exploded" in views:
         names = {n for n, o in objs.items() if o["group"] in POD} - {"knob_tilt"}
         show(objs, names)
-        off = {"lenses": (0, 34, 0), "case": (0, 0, 0), "plunger": (0, -10, 34), "led_board": (0, -26, 0),
+        off = {"case": (0, 0, 0), "plunger": (0, -10, 34), "led_board": (0, -26, 0),
                "camera": (0, -52, 0), "cover": (0, -80, 0), "screws": (0, -100, 0),
                "nut_tilt": (-34, 0, 0), "pin": (34, 0, 0)}
         move(objs, off)
@@ -319,7 +319,7 @@ def main(views):
         camera((-0.75, -1.0, 0.85), [objs[n] for n in names], lens=70)
         render("pod_exploded")
         labels("pod_exploded", [
-            ("Lenses (unscrewed)", [objs["lenses"]], None), ("Pod case", [objs["case"]], None),
+            ("Pod case", [objs["case"]], None),
             ("Power button plunger", [objs["plunger"]], None), ("LED / power board", [objs["led_board"]], None),
             ("IR LEDs", [objs["ir_leds"]], None), ("Camera board", [objs["cam_pcb"]], None),
             ("Cover", [objs["cover"]], None), ("M2 x 8 screws", [objs["screws"]], None),

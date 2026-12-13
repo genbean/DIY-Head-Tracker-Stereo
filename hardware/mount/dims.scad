@@ -80,7 +80,7 @@ color(C_DIM) {
     f = true;
     hd(-hook_span / 2, -hook_drop, hook_span / 2, -hook_drop, -100, str(hook_span, " hook centres"), f);
     hd(-bar_hw, 0, bar_hw, 0, -110, str(2 * bar_hw, " frame width"), f);
-    hd(LENS_X[0], tilt_axis[1], LENS_X[1], tilt_axis[1], pod_top + 8, str(baseline, " lens spacing"), f);
+    hd(LENS_X[0], tilt_axis[1], LENS_X[1], tilt_axis[1], pod_top + 8, str(fmt(baseline), " lens spacing"), f);
     hd(-case_hw, pod_top, case_hw, pod_top, pod_top + 18, fmt(2 * case_hw), f);
     hd(-ch_out, tilt_axis[1] + ch_r, ch_out, tilt_axis[1] + ch_r, pod_top + 28, str(fmt(2 * ch_out), " yoke"), f);
     hd(x_knob_t, tilt_axis[1], ch_out, tilt_axis[1] + ch_r, pod_top + 38, str(fmt(ch_out - x_knob_t), " with knob"), f);

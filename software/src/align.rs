@@ -154,9 +154,165 @@ impl Patch {
     }
 }
 
+/// How the right lens's image sits relative to the left one, from textured points matched
+/// across the whole frame (no calibration needed).
+#[derive(Clone, Copy, Debug)]
+pub struct LensOffset {
+    /// Median disparity x_left − x_right, px. Positive when the halves are in the right order
+    /// (a scene point always appears further left in the right lens).
+    pub disparity: f32,
+    /// Median vertical offset y_right − y_left, px: lens misalignment that calibration removes.
+    pub dy: f32,
+    /// Fraction of matches with positive disparity.
+    pub positive: f32,
+    pub matches: usize,
+}
+
+fn downsample(img: &GrayImage, k: u32) -> GrayImage {
+    let (w, h) = (img.width / k, img.height / k);
+    let mut out = GrayImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let mut s = 0u32;
+            for j in 0..k {
+                for i in 0..k {
+                    s += img.get(x * k + i, y * k + j) as u32;
+                }
+            }
+            out.data[(y * w + x) as usize] = (s / (k * k)) as u8;
+        }
+    }
+    out
+}
+
+fn zncc_at(t: &[f32], img: &GrayImage, x: i32, y: i32, r: i32, buf: &mut Vec<f32>) -> f32 {
+    buf.clear();
+    for j in -r..=r {
+        let row = ((y + j) as u32 * img.width) as usize;
+        for i in -r..=r {
+            buf.push(img.data[row + (x + i) as usize] as f32);
+        }
+    }
+    normalise(buf);
+    buf.iter().zip(t).map(|(a, b)| a * b).sum::<f32>() / buf.len() as f32
+}
+
+/// Match textured points between the two lenses and report the median disparity and vertical
+/// offset: tells whether the halves are swapped and how far apart the lenses look vertically.
+/// Coarse block matching on a copy about 160 px wide (disparity up to ±¼ of the width, vertical
+/// ±1/8 of the height), then sub-pixel patch alignment at full scale. About 20 ms for a
+/// 1280x800 pair. None if too few points match.
+pub fn lens_offset(left: &GrayImage, right: &GrayImage) -> Option<LensOffset> {
+    const R: i32 = 4;
+    let k = (left.width / 160).clamp(1, 8);
+    let (l, r) = (downsample(left, k), downsample(right, k));
+    let (w, h) = (l.width as i32, l.height as i32);
+    let (max_dx, max_dy) = (w / 4, h / 8);
+    let mut buf = Vec::new();
+    let mut found = Vec::new();
+    for y in (R + 2..h - R - 2).step_by(8) {
+        for x in (R + 2..w - R - 2).step_by(8) {
+            let mut t = Vec::new();
+            for j in -R..=R {
+                for i in -R..=R {
+                    t.push(l.get((x + i) as u32, (y + j) as u32) as f32);
+                }
+            }
+            if normalise(&mut t) < 6.0 {
+                continue;
+            }
+            // best and runner-up (away from the best) ZNCC over the search window
+            let mut scores = Vec::new();
+            for dy in -max_dy..=max_dy {
+                let yy = y + dy;
+                if yy - R < 0 || yy + R >= h {
+                    continue;
+                }
+                for dx in -max_dx..=max_dx {
+                    let xx = x + dx;
+                    if xx - R < 0 || xx + R >= w {
+                        continue;
+                    }
+                    scores.push((zncc_at(&t, &r, xx, yy, R, &mut buf), dx, dy));
+                }
+            }
+            let Some(&(best, bx, by)) = scores.iter().max_by(|a, b| a.0.total_cmp(&b.0)) else { continue };
+            let second = scores
+                .iter()
+                .filter(|s| (s.1 - bx).abs() > 2 || (s.2 - by).abs() > 2)
+                .map(|s| s.0)
+                .fold(f32::MIN, f32::max);
+            if best < 0.85 || best - second < 0.05 {
+                continue;
+            }
+            // refine at full scale
+            let s = k as f32;
+            let (lx, ly) = ((x as f32 + 0.5) * s, (y as f32 + 0.5) * s);
+            let p = Patch::new(left, lx, ly, 7);
+            let a = p.align(right, lx + bx as f32 * s, ly + by as f32 * s, 30);
+            if a.converged && a.zncc > 0.85 {
+                found.push((lx - a.x, a.y - ly));
+            }
+        }
+    }
+    if found.len() < 8 {
+        return None;
+    }
+    let median = |mut v: Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        v[v.len() / 2]
+    };
+    let positive = found.iter().filter(|f| f.0 > 0.0).count() as f32 / found.len() as f32;
+    Some(LensOffset {
+        disparity: median(found.iter().map(|f| f.0).collect()),
+        dy: median(found.iter().map(|f| f.1).collect()),
+        positive,
+        matches: found.len(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lens_offset_finds_disparity_and_vertical_offset() {
+        // right lens sees the scene 23 px further left and 9 px lower
+        let a = noise(1280, 800, 0, 0);
+        let b = noise(1280, 800, -23, 9);
+        let o = lens_offset(&a, &b).expect("matches");
+        assert!((o.disparity - 23.0).abs() < 0.3, "{o:?}");
+        assert!((o.dy - 9.0).abs() < 0.3, "{o:?}");
+        assert!(o.positive > 0.9, "{o:?}");
+        // swapped halves: disparity flips sign
+        let s = lens_offset(&b, &a).expect("matches");
+        assert!((s.disparity + 23.0).abs() < 0.3 && s.positive < 0.1, "{s:?}");
+    }
+
+    /// Non-repeating smooth texture (bilinear value noise on an 8 px grid), content shifted by (ox, oy).
+    fn noise(w: u32, h: u32, ox: i32, oy: i32) -> GrayImage {
+        let hash = |i: i32, j: i32| {
+            let mut v = (i as u32).wrapping_mul(0x9E37_79B1) ^ (j as u32).wrapping_mul(0x85EB_CA77);
+            v ^= v >> 15;
+            v = v.wrapping_mul(0x2C1B_3C6D);
+            v ^= v >> 12;
+            (v & 0xFF) as f32
+        };
+        let mut img = GrayImage::new(w, h);
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let (fx, fy) = ((x - ox) as f32 / 8.0, (y - oy) as f32 / 8.0);
+                let (i, j) = (fx.floor() as i32, fy.floor() as i32);
+                let (u, v) = (fx - i as f32, fy - j as f32);
+                let val = hash(i, j) * (1.0 - u) * (1.0 - v)
+                    + hash(i + 1, j) * u * (1.0 - v)
+                    + hash(i, j + 1) * (1.0 - u) * v
+                    + hash(i + 1, j + 1) * u * v;
+                img.data[(y as u32 * w + x as u32) as usize] = val.round() as u8;
+            }
+        }
+        img
+    }
 
     /// Smooth synthetic texture: sum of sinusoids, shifted by a known sub-pixel offset.
     fn texture(w: u32, h: u32, ox: f32, oy: f32) -> GrayImage {

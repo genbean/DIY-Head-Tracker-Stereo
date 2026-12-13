@@ -108,9 +108,11 @@ pub struct Settings {
     /// Camera friendly name; None = the first camera with a side-by-side stereo mode.
     pub camera_name: Option<String>,
     pub camera_mode: Option<ModePref>,
-    /// Swap the halves if the left lens arrives on the right.
+    /// Swap the halves if the left lens arrives on the right. The tracker sets this itself when
+    /// it finds them the wrong way round (lens check at start, or calibration).
     pub swap_lr: bool,
-    /// Manual exposure / gain (camera units); None = leave the camera's own setting.
+    /// Manual exposure / gain (camera units); None = the camera's automatic mode, or its default
+    /// value for a control without one (set at every start: the camera keeps values between programs).
     pub exposure: Option<i32>,
     pub gain: Option<i32>,
     pub replay_dir: String,

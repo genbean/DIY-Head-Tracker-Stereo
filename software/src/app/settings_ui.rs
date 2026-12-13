@@ -9,7 +9,7 @@ use stereo_headtracker::game::GameProtocol;
 use stereo_headtracker::gamelist;
 use stereo_headtracker::pipeline::Cmd;
 use stereo_headtracker::settings::{self, binding_name, ModePref, Settings, SourceKind};
-use stereo_headtracker::source::SourceStatus;
+use stereo_headtracker::source::{startup_control, SourceStatus};
 use stereo_headtracker::update;
 
 /// Wide enough for two columns of cards.
@@ -80,7 +80,9 @@ fn camera(app: &mut App, ui: &mut egui::Ui, src: &SourceStatus) {
                     });
                     row(ui, "Lens order", |ui| {
                         ui.checkbox(&mut s.swap_lr, "Swap left / right halves")
-                            .on_hover_text("Tick if calibration reports the lenses the wrong way round");
+                            .on_hover_text(
+                                "Set automatically: the app checks the lens order when the camera starts (before calibrating) and during calibration, and swaps the halves if needed",
+                            );
                     });
                     for (c, r) in &src.controls {
                         if !matches!(c, CameraControl::Exposure | CameraControl::Gain) {
@@ -96,7 +98,9 @@ fn camera(app: &mut App, ui: &mut egui::Ui, src: &SourceStatus) {
                         });
                         if changed || toggled {
                             *slot = manual.then_some(v);
-                            handle.tx.send(Cmd::SetControl(*c, v, !manual)).ok();
+                            // not manual = automatic, or the camera default if it has no automatic mode
+                            let (v, auto) = startup_control(r, *slot);
+                            handle.tx.send(Cmd::SetControl(*c, v, auto)).ok();
                         }
                     }
                 }
@@ -121,7 +125,7 @@ fn camera(app: &mut App, ui: &mut egui::Ui, src: &SourceStatus) {
         });
         if s.source == SourceKind::Camera && !src.controls.is_empty() {
             ui.add_space(4.0);
-            hint(ui, "Exposure and gain go straight to the camera and are restored at the next start. In a dark pit with IR lighting, use a short manual exposure (sharper when moving) and raise the gain only as needed.");
+            hint(ui, "Exposure and gain go straight to the camera and are restored at the next start; with Manual off the camera's automatic exposure is used. In a dark pit with IR lighting, use a short manual exposure (sharper when moving) and raise the gain only as needed. Too long an exposure lowers the frame rate shown at the top: on the SVPRO camera, exposure −3 is the longest that keeps 120 fps (−2 gives 97 fps, −1 49 fps, 0 30 fps).");
         }
     });
 }
@@ -403,7 +407,7 @@ pub fn help(ui: &mut egui::Ui) {
         card(ui, "Getting started", |ui| {
             for (n, t) in [
                 "Plug in the stereo camera and mount it on top of the monitor, lenses level, facing you.",
-                "Calibration tab: print the board, capture about 20 poses, run the calibration and save it.",
+                "Calibration tab: follow its four steps. It tells you where to hold the printed board, captures the poses by itself, grades the result and checks it live before you save. Tracking works before this, just less accurately.",
                 "In a dark pit, light your face with the 850 nm IR LEDs; set a short manual exposure in Settings.",
                 "Leave this program running and start your sim. Games with TrackIR or freetrack support connect by themselves (Settings > Game output shows which one).",
                 "Sit normally, look at the centre of the screen and press Recenter (or your recenter key).",
@@ -425,7 +429,7 @@ pub fn help(ui: &mut egui::Ui) {
             for t in [
                 "Green dots should sit on your eye corners, nose and cheeks in both views. Red dots are rejected points.",
                 "\"LOST\" means the face wasn't found in one of the lenses: check lighting and that your whole face is in both views.",
-                "Large Pose RMS (several px) usually means the calibration doesn't match the camera: recalibrate, and check Swap left/right.",
+                "Large Pose RMS (several px) usually means the calibration doesn't match the camera: run the calibration again.",
                 "Use the Jitter test while holding still to compare settings.",
             ] {
                 ui.horizontal_top(|ui| {

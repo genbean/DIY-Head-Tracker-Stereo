@@ -18,6 +18,7 @@ use stereo_headtracker::align::Patch;
 use stereo_headtracker::capture::{self, GrayImage, StereoLayout};
 use stereo_headtracker::face::{regions, FaceTracker, LandmarkResult, Provider};
 use stereo_headtracker::imgproc::{load_gray, Canvas};
+use stereo_headtracker::source::choose_mode;
 
 enum Source {
     Image { path: PathBuf, frames: usize, noise: f32, channel: Option<usize>, scale: f32 },
@@ -176,20 +177,19 @@ fn load_frames(src: &Source, out_dir: &Path) -> Result<(Vec<Vec<GrayImage>>, Str
         }
         Source::Camera { device, mode, frames, save } => {
             let devs = capture::list_devices()?;
+            // Like the app: the first camera with a side-by-side mode, unless --device is given.
             let dev = match device {
                 Some(d) => *d,
-                None => devs.first().map(|d| d.index).context("no camera connected")?,
+                None => devs
+                    .iter()
+                    .find(|d| capture::Camera::open(d.index).is_ok_and(|c| choose_mode(c.modes(), None).is_some()))
+                    .map(|d| d.index)
+                    .context("no stereo camera connected")?,
             };
             let mut cam = capture::Camera::open(dev)?;
             let m = match mode {
                 Some(m) => *m,
-                None => cam
-                    .modes()
-                    .iter()
-                    .filter(|m| m.width as f64 / m.height as f64 > 2.5)
-                    .max_by(|a, b| (a.width, (a.fps() * 100.0) as u64).cmp(&(b.width, (b.fps() * 100.0) as u64)))
-                    .map(|m| m.index)
-                    .context("no side-by-side mode; pass --mode")?,
+                None => choose_mode(cam.modes(), None).map(|m| m.index).context("no side-by-side mode; pass --mode")?,
             };
             cam.set_mode(m)?;
             let vm = cam.current_mode().unwrap().clone();

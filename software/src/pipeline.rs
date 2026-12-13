@@ -3,7 +3,8 @@
 //! talks to it through `Cmd` messages and reads `Shared`. Tracking keeps running when the
 //! window is minimised.
 
-use crate::align::Patch;
+use crate::align::{lens_offset, LensOffset, Patch};
+use crate::calib::guide::{self, assess, guidance, live_check, Assessment, Coverage, GuideKind, LiveBoard, LiveCheck, PoseTags};
 use crate::calib::{self, BoardSpec, Corners, DistModel, StereoCalibration};
 use crate::capture::{CameraControl, GrayImage};
 use crate::face::{regions, FaceTracker, Provider};
@@ -38,6 +39,8 @@ pub enum Cmd {
     CalibUndo,
     CalibClear,
     CalibSetAuto(bool),
+    /// Put the solved result aside and go back to capturing (keeps the poses).
+    CalibAddMore,
     CalibRun,
     CalibSave,
     ReloadCalibration,
@@ -110,6 +113,10 @@ pub struct CalibOutcome {
     pub calib: StereoCalibration,
     pub per_view_rms: Vec<f64>,
     pub warnings: Vec<String>,
+    /// The captures were the wrong way round and were solved again swapped.
+    pub swapped: bool,
+    /// How good it is, and what limits it.
+    pub assessment: Option<Assessment>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -124,8 +131,18 @@ pub struct CalibState {
     pub coverage: Vec<[[f64; 2]; 4]>,
     pub running: bool,
     pub result: Option<CalibOutcome>,
+    /// The result has been saved and tracking uses it.
+    pub saved: bool,
     pub message: String,
     pub detect_ms: f64,
+    /// What the user should do right now, and what kind of instruction it is.
+    pub guide: String,
+    pub guide_kind: Option<GuideKind>,
+    /// Positions and angles the captured poses cover.
+    pub targets: Coverage,
+    /// Live accuracy check of the calibration in use (smoothed), and which one it is.
+    pub live: Option<LiveCheck>,
+    pub live_of: String,
 }
 
 /// State of the TrackIR / freetrack output.
@@ -165,6 +182,9 @@ pub struct Shared {
     pub udp_error: Option<String>,
     pub provider_note: String,
     pub recenters: u64,
+    /// Set when the worker has swapped the lens halves itself; the GUI copies it into the
+    /// settings it saves (and clears it).
+    pub swap_lr: Option<bool>,
 }
 
 impl Default for Shared {
@@ -192,6 +212,7 @@ impl Default for Shared {
             udp_error: None,
             provider_note: String::new(),
             recenters: 0,
+            swap_lr: None,
         }
     }
 }
@@ -224,6 +245,77 @@ fn half(img: &GrayImage) -> GrayImage {
         }
     }
     out
+}
+
+/// Time step for the smoothing filter: frames since the last processed one × the source's
+/// frame period. Arrival times are no good here: the SVPRO camera produces frames evenly at
+/// ~116 fps but delivers them in pairs, ~0.01 ms apart, every 16 ms.
+fn filter_dt(last_seq: Option<u64>, seq: u64, period_s: f64) -> f64 {
+    let frames = match last_seq {
+        Some(l) if seq > l => seq - l,
+        _ => 1,
+    };
+    frames as f64 * period_s
+}
+
+/// A calibration file can be used at this lens image size (same size, or the same aspect ratio scaled).
+fn calibration_fits(c: &StereoCalibration, w: u32, h: u32) -> bool {
+    (c.width, c.height) == (w, h) || (c.width as f64 / c.height as f64 - w as f64 / h as f64).abs() < 0.01
+}
+
+/// Whether a lens measurement shows the halves swapped: `None` until it is clear (enough
+/// matches, nearly all disparities one sign). Swapped halves give negative disparities.
+fn halves_swapped(o: &LensOffset) -> Option<bool> {
+    if o.matches < 12 {
+        None
+    } else if o.positive > 0.8 {
+        Some(false)
+    } else if o.positive < 0.2 {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// Solve the stereo calibration from captured board corners. If the result puts the right lens
+/// on the left (the halves arrive swapped), solve again with the halves exchanged and say so,
+/// so the user never has to fix the lens order by hand.
+fn solve_calibration(
+    spec: BoardSpec,
+    left: &[Corners],
+    right: &[Corners],
+    (w, h): (u32, u32),
+    nominal_b: f64,
+) -> anyhow::Result<CalibOutcome> {
+    let obj = spec.object_points();
+    let solve = |l: &[Corners], r: &[Corners]| {
+        calib::calibrate_stereo(&obj, l, r, w, h, DistModel::K1K2P1P2).map(|res| (StereoCalibration::from_result(&res, w, h, spec), res))
+    };
+    let (mut calib, mut res) = solve(left, right)?;
+    let mut swapped = false;
+    // the right camera sits at +x in the left camera's frame, so tvec.x is negative
+    if calib.tvec[0] > 0.0 {
+        if let Ok((c2, r2)) = solve(right, left) {
+            if c2.tvec[0] < 0.0 {
+                (calib, res, swapped) = (c2, r2, true);
+            }
+        }
+    }
+    let mut warnings = Vec::new();
+    if calib.tvec[0] > 0.0 {
+        warnings.push("The lens order is unclear (the right lens appears to be on the left): recapture with the board fully in view.".to_string());
+    }
+    let b = calib.baseline_mm();
+    if (b - nominal_b).abs() > 0.2 * nominal_b {
+        warnings.push(format!("Measured baseline {b:.1} mm is far from the expected {nominal_b:.0} mm: check the square size you entered."));
+    }
+    if calib.rms > 0.6 {
+        warnings.push(format!(
+            "Reprojection error {:.2} px is high: hold the board flat and still, make sure it is sharp, and recapture.",
+            calib.rms
+        ));
+    }
+    Ok(CalibOutcome { calib, per_view_rms: res.per_view_rms, warnings, swapped, assessment: None })
 }
 
 fn ema(old: f64, new: f64) -> f64 {
@@ -266,7 +358,8 @@ struct Worker {
     filters: [OneEuro; 6],
     last_out: [f64; 6],
     last_raw: [f64; 6],
-    last_time: Option<Instant>,
+    /// Sequence number of the last frame tracked (the filter's time step counts frames).
+    last_seq: Option<u64>,
     udp: Option<UdpOut>,
     game: Option<GameOutput>,
     /// (enabled, protocol) the game output was built for
@@ -276,6 +369,8 @@ struct Worker {
     t0: Instant,
     // calibration capture
     captures: Vec<(Corners, Corners)>,
+    /// Where each capture is in the picture (for coverage).
+    capture_tags: Vec<PoseTags>,
     capture_size: (u32, u32),
     prev_corners: Option<(Corners, Corners)>,
     still_since: Option<Instant>,
@@ -284,6 +379,13 @@ struct Worker {
     fps_window: (Instant, u32),
     /// When to try the camera again after it failed (unplugged, busy...).
     retry_at: Option<Instant>,
+    /// Lens alignment measured from the live image (for the uncalibrated rig), with the image size.
+    lens: Option<((u32, u32), LensOffset)>,
+    /// Attempts so far and when to try next (a dark or flat scene may give too few matches).
+    lens_tries: u32,
+    lens_next: Instant,
+    /// The lens halves have been swapped automatically once this run (never flip-flop).
+    auto_swapped: bool,
 }
 
 impl Worker {
@@ -317,7 +419,7 @@ impl Worker {
             filters: Default::default(),
             last_out: [0.0; 6],
             last_raw: [0.0; 6],
-            last_time: None,
+            last_seq: None,
             udp: None,
             game: None,
             game_cfg: None,
@@ -325,6 +427,7 @@ impl Worker {
             hotkey_seen: crate::hotkey::presses(),
             t0: Instant::now(),
             captures: Vec::new(),
+            capture_tags: Vec::new(),
             capture_size: (0, 0),
             prev_corners: None,
             still_since: None,
@@ -332,6 +435,10 @@ impl Worker {
             calib_rx: None,
             fps_window: (Instant::now(), 0),
             retry_at: None,
+            lens: None,
+            lens_tries: 0,
+            lens_next: Instant::now(),
+            auto_swapped: false,
         }
     }
 
@@ -449,19 +556,33 @@ impl Worker {
             Cmd::CalibCapture => self.capture_now = true,
             Cmd::CalibUndo => {
                 self.captures.pop();
+                self.capture_tags.pop();
+                let targets = Coverage::of(&self.capture_tags);
                 let mut sh = self.sh();
                 sh.calib.coverage.pop();
                 sh.calib.captures = self.captures.len();
+                sh.calib.targets = targets;
+                sh.calib.message = "Removed the last pose.".into();
             }
             Cmd::CalibClear => {
                 self.captures.clear();
+                self.capture_tags.clear();
                 let mut sh = self.sh();
                 sh.calib.coverage.clear();
                 sh.calib.captures = 0;
+                sh.calib.targets = Coverage::of(&[]);
                 sh.calib.result = None;
+                sh.calib.saved = false;
                 sh.calib.message.clear();
             }
             Cmd::CalibSetAuto(a) => self.sh().calib.auto = a,
+            Cmd::CalibAddMore => {
+                let mut sh = self.sh();
+                sh.calib.result = None;
+                sh.calib.saved = false;
+                sh.calib.live = None;
+                sh.calib.message = "Add poses where the checklist is still empty, then run the calibration again.".into();
+            }
             Cmd::CalibRun => self.run_calibration(),
             Cmd::CalibSave => self.save_calibration(),
             Cmd::ReloadCalibration => {
@@ -553,6 +674,12 @@ impl Worker {
     fn start_source(&mut self) {
         self.retry_at = None;
         self.source = None;
+        // the lens order may have changed: measure the alignment again
+        self.lens = None;
+        self.lens_tries = 0;
+        if self.calib.as_ref().is_some_and(|c| c.nominal) {
+            self.calib = None;
+        }
         self.set_phase(Phase::Starting);
         self.source = Some(Source::start(&self.settings));
     }
@@ -563,16 +690,59 @@ impl Worker {
         log("recenter started");
     }
 
+    /// Without a usable calibration file, measure how the lenses line up from the live image
+    /// (about 40 ms, once; retried every 2 s for a while if the scene has too little texture),
+    /// so the nominal rig allows for the vertical offset and swapped halves are put right.
+    /// Returns true if it restarted the camera to swap the halves (drop this frame).
+    fn measure_lenses(&mut self, f: &StereoFrame) -> bool {
+        let size = (f.left.width, f.left.height);
+        let file_fits = self.calib_file.as_ref().is_some_and(|c| calibration_fits(c, size.0, size.1));
+        if file_fits || self.lens.is_some_and(|(s, _)| s == size) || self.lens_tries >= 15 || Instant::now() < self.lens_next {
+            return false;
+        }
+        self.lens_tries += 1;
+        self.lens_next = Instant::now() + Duration::from_secs(2);
+        let t = Instant::now();
+        let o = lens_offset(&f.left, &f.right);
+        let ms = t.elapsed().as_secs_f64() * 1e3;
+        let Some((o, swapped)) = o.and_then(|o| halves_swapped(&o).map(|s| (o, s))) else {
+            log(format!("lens alignment: not enough texture to measure yet (try {}, {ms:.0} ms)", self.lens_tries));
+            return false;
+        };
+        log(format!(
+            "lens alignment: disparity {:+.1} px ({:.0} % positive), right image {:+.1} px vertically, {} points, {ms:.0} ms",
+            o.disparity,
+            o.positive * 100.0,
+            o.dy,
+            o.matches
+        ));
+        if swapped && !self.auto_swapped {
+            self.swap_lens_order("the left half shows the right lens");
+            return true;
+        }
+        self.lens = Some((size, o));
+        self.calib = None;
+        false
+    }
+
     /// Calibration matching the current image size (file if it fits, otherwise the nominal one).
     fn ensure_calibration(&mut self, w: u32, h: u32) {
         if self.calib.is_some() && self.image_size == (w, h) {
             return;
         }
         self.image_size = (w, h);
-        let nominal = || StereoCalibration::nominal(w, h, self.settings.nominal_hfov_deg, self.settings.nominal_baseline_mm);
+        let lens = self.lens.filter(|(s, _)| *s == (w, h)).map(|(_, o)| o);
+        let nominal = || {
+            let c = StereoCalibration::nominal(w, h, self.settings.nominal_hfov_deg, self.settings.nominal_baseline_mm);
+            // a swapped lens order can't be fixed by an offset; the summary says what to do instead
+            match lens {
+                Some(o) if o.positive > 0.5 => c.with_vertical_offset(o.dy as f64),
+                _ => c,
+            }
+        };
         let (c, note) = match &self.calib_file {
             Some(f) if (f.width, f.height) == (w, h) => (f.clone(), None),
-            Some(f) if (f.width as f64 / f.height as f64 - w as f64 / h as f64).abs() < 0.01 => (f.scaled(w, h), None),
+            Some(f) if calibration_fits(f, w, h) => (f.scaled(w, h), None),
             Some(f) => (
                 nominal(),
                 Some(format!("calibration was made at {}x{}, camera now gives {w}x{h}: using nominal values", f.width, f.height)),
@@ -580,12 +750,23 @@ impl Worker {
             None => (nominal(), None),
         };
         let summary = if c.nominal {
-            note.unwrap_or_else(|| {
+            let mut s = note.unwrap_or_else(|| {
                 format!(
                     "Not calibrated: assuming {:.0}° field of view and {:.0} mm baseline. Run the calibration for accurate tracking.",
                     self.settings.nominal_hfov_deg, self.settings.nominal_baseline_mm
                 )
-            })
+            });
+            match lens {
+                // only after one automatic swap already: the scene is confusing the measurement
+                Some(o) if o.positive < 0.5 => s.push_str(
+                    " The lens order is unclear: point the camera at a scene with more detail, or run the calibration.",
+                ),
+                Some(o) if o.dy.abs() >= 1.0 => {
+                    s.push_str(&format!(" Measured lens offset: right image {:+.0} px vertically (allowed for).", o.dy))
+                }
+                _ => {}
+            }
+            s
         } else {
             format!(
                 "Calibrated: {} board poses, RMS {:.2} px, baseline {:.1} mm, focal {:.0} px",
@@ -617,6 +798,9 @@ impl Worker {
             self.set_phase(Phase::Running);
         }
         let (w, h) = (f.left.width, f.left.height);
+        if self.measure_lenses(&f) {
+            return;
+        }
         self.ensure_calibration(w, h);
         let (dl, dr) = (Arc::new(half(&f.left)), Arc::new(half(&f.right)));
         match self.mode {
@@ -765,9 +949,8 @@ impl Worker {
         }
 
         // output
-        let now = f.arrived;
-        let dt = self.last_time.map(|t| (now - t).as_secs_f64()).unwrap_or(1.0 / 60.0);
-        self.last_time = Some(now);
+        let dt = filter_dt(self.last_seq, f.seq, f.period_s);
+        self.last_seq = Some(f.seq);
         let mut raw = None;
         if let (Some((pose, rms, inl, _)), Some(m)) = (&solved, &self.model) {
             self.last_pose = Some(*pose);
@@ -846,8 +1029,11 @@ impl Worker {
         });
         let detect_ms = t0.elapsed().as_secs_f64() * 1e3;
         let w = f.left.width as f64;
+        let (iw, ih) = (f.left.width, f.left.height);
         let mut still = 0.0;
         let mut captured = false;
+        let mut novel_now = false;
+        let mut live_tags = None;
         if let (Some(a), Some(b)) = (&dl, &dr) {
             let moved = self.prev_corners.as_ref().map(|(pa, pb)| {
                 pa.iter()
@@ -868,12 +1054,20 @@ impl Worker {
                 let d = board_descriptor(c, &spec, w);
                 desc.iter().zip(&d).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt() > 0.08
             });
-            let auto = self.sh().calib.auto;
+            novel_now = novel;
+            let t = guide::tags(a, &spec, iw, ih);
+            live_tags = Some(t);
+            // once solved, the board in view is for the live check: capture only on request
+            let auto = {
+                let sh = self.sh();
+                sh.calib.auto && sh.calib.result.is_none()
+            };
             if self.capture_now || (auto && still >= 1.0 && novel) {
                 self.capture_now = false;
-                if self.captures.is_empty() || self.capture_size == (f.left.width, f.left.height) {
-                    self.capture_size = (f.left.width, f.left.height);
+                if self.captures.is_empty() || self.capture_size == (iw, ih) {
+                    self.capture_size = (iw, ih);
                     self.captures.push((a.clone(), b.clone()));
+                    self.capture_tags.push(t);
                     captured = true;
                     self.still_since = None;
                 }
@@ -887,7 +1081,26 @@ impl Worker {
                 self.sh().calib.message = "Capture needs the whole board visible in both lenses.".into();
             }
         }
+        // live accuracy check of the calibration that would be used: a new unsaved result first,
+        // then whatever tracking uses now (the saved file, or the uncalibrated guess)
+        let pending = {
+            let sh = self.sh();
+            sh.calib.result.as_ref().filter(|_| !sh.calib.saved).map(|o| o.calib.clone())
+        };
+        let (rig, live_of) = match pending {
+            Some(c) if calibration_fits(&c, iw, ih) => (Some(Rig::new(&c.scaled(iw, ih))), "the new calibration (not saved yet)"),
+            _ => match &self.calib {
+                Some(c) if c.nominal => (self.rig.clone(), "the uncalibrated guess"),
+                Some(_) => (self.rig.clone(), "the saved calibration"),
+                None => (None, ""),
+            },
+        };
+        let check = match (&rig, &dl, &dr) {
+            (Some(r), Some(a), Some(b)) => live_check(r, &spec, a, b),
+            _ => None,
+        };
         let n = self.captures.len();
+        let targets = Coverage::of(&self.capture_tags);
         let mut sh = self.sh();
         if captured {
             let c = &self.captures[n - 1].0;
@@ -896,6 +1109,25 @@ impl Worker {
             sh.calib.last_capture = Some(Instant::now());
             sh.calib.message = format!("Captured pose {n}.");
         }
+        let just = sh.calib.last_capture.is_some_and(|t| t.elapsed().as_secs_f64() < 1.5);
+        let live = LiveBoard { seen: [dl.is_some(), dr.is_some()], tags: live_tags, still, novel: novel_now, just_captured: just };
+        let (kind, text) = guidance(&live, n, sh.calib.auto, &targets);
+        sh.calib.guide_kind = Some(kind);
+        sh.calib.guide = text;
+        sh.calib.targets = targets;
+        sh.calib.live = match (check, sh.calib.live) {
+            // smooth the numbers so they are readable; start afresh when the board reappears
+            (Some(c), Some(o)) if sh.calib.live_of == live_of => Some(LiveCheck {
+                ray_gap_mm: o.ray_gap_mm + 0.2 * (c.ray_gap_mm - o.ray_gap_mm),
+                scale_err: o.scale_err + 0.2 * (c.scale_err - o.scale_err),
+                distance_mm: c.distance_mm,
+            }),
+            (Some(c), _) => Some(c),
+            // board out of view: keep the last measurement of the same calibration on show
+            (None, o) if sh.calib.live_of == live_of => o,
+            (None, _) => None,
+        };
+        sh.calib.live_of = live_of.into();
         sh.calib.captures = n;
         sh.calib.detected = [dl, dr];
         sh.calib.still = still;
@@ -920,36 +1152,13 @@ impl Worker {
         {
             let mut sh = self.sh();
             sh.calib.running = true;
-            sh.calib.message = "Calibrating...".into();
+            sh.calib.message = format!(
+                "Calibrating: working out each lens's focal length, centre and distortion, and exactly where the right lens sits relative to the left, from {} poses. This takes a few seconds.",
+                self.captures.len()
+            );
         }
-        let repaint_needed = true;
         std::thread::spawn(move || {
-            let obj = spec.object_points();
-            let r = calib::calibrate_stereo(&obj, &left, &right, w, h, DistModel::K1K2P1P2).map(|res| {
-                let calib = StereoCalibration::from_result(&res, w, h, spec);
-                let mut warnings = Vec::new();
-                if calib.tvec[0] > 0.0 {
-                    warnings.push(
-                        "The right lens appears to be on the left: tick \"Swap left/right\" in Settings, then calibrate again."
-                            .to_string(),
-                    );
-                }
-                let b = calib.baseline_mm();
-                if (b - nominal_b).abs() > 0.2 * nominal_b {
-                    warnings.push(format!(
-                        "Measured baseline {b:.1} mm is far from the expected {nominal_b:.0} mm: check the square size you entered."
-                    ));
-                }
-                if calib.rms > 0.6 {
-                    warnings.push(format!(
-                        "Reprojection error {:.2} px is high: hold the board flat and still, make sure it is sharp, and recapture.",
-                        calib.rms
-                    ));
-                }
-                CalibOutcome { calib, per_view_rms: res.per_view_rms, warnings }
-            });
-            let _ = tx.send(r);
-            let _ = repaint_needed;
+            let _ = tx.send(solve_calibration(spec, &left, &right, (w, h), nominal_b));
         });
     }
 
@@ -961,29 +1170,60 @@ impl Worker {
             Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("calibration thread failed")),
         };
         self.calib_rx = None;
-        let mut sh = self.sh();
-        sh.calib.running = false;
+        self.sh().calib.running = false;
         match r {
-            Ok(o) => {
+            Ok(mut o) => {
                 log(format!(
-                    "calibration: rms {:.3} (L {:.3} R {:.3}) baseline {:.2} mm, {} of {} poses",
+                    "calibration: rms {:.3} (L {:.3} R {:.3}) baseline {:.2} mm, {} of {} poses{}",
                     o.calib.rms,
                     o.calib.rms_left,
                     o.calib.rms_right,
                     o.calib.baseline_mm(),
                     o.calib.views,
-                    o.per_view_rms.len()
+                    o.per_view_rms.len(),
+                    if o.swapped { ", lens halves swapped" } else { "" }
                 ));
-                sh.calib.message = "Done. Check the numbers below, then Save.".into();
+                let mut msg = "Done. The grade and checks are below; hold the board up to see the live check, then save.".to_string();
+                if o.swapped {
+                    // the solution is for exchanged halves: make the live image and the captures match it
+                    for c in &mut self.captures {
+                        std::mem::swap(&mut c.0, &mut c.1);
+                    }
+                    let spec = self.settings.board;
+                    let (w, h) = self.capture_size;
+                    self.capture_tags = self.captures.iter().map(|(c, _)| guide::tags(c, &spec, w, h)).collect();
+                    let ids = [0, spec.cols - 1, spec.corner_count() - 1, (spec.rows - 1) * spec.cols];
+                    let coverage = self.captures.iter().map(|(c, _)| std::array::from_fn(|k| c[ids[k]])).collect();
+                    self.sh().calib.coverage = coverage;
+                    self.swap_lens_order("calibration found the right lens on the left");
+                    msg = format!("The camera sends the lens images the other way round, so the app has swapped them. {msg}");
+                }
+                let targets = Coverage::of(&self.capture_tags);
+                o.assessment = Some(assess(&o.calib, o.per_view_rms.len(), &targets, self.settings.nominal_baseline_mm));
+                let mut sh = self.sh();
+                sh.calib.message = msg;
+                sh.calib.targets = targets;
                 sh.calib.result = Some(o);
+                sh.calib.saved = false;
+                sh.calib.live = None;
             }
             Err(e) => {
                 log(format!("calibration failed: {e:#}"));
-                sh.calib.message = format!("Calibration failed: {e:#}");
+                self.sh().calib.message = format!("Calibration failed: {e:#}");
             }
         }
-        drop(sh);
         (self.repaint)();
+    }
+
+    /// Exchange the left and right halves of the camera image (Settings > Camera > Swap), tell
+    /// the GUI so it saves the setting, and restart the camera. Done at most once a run, so a
+    /// confusing scene can't make it flip back and forth.
+    fn swap_lens_order(&mut self, why: &str) {
+        self.auto_swapped = true;
+        self.settings.swap_lr = !self.settings.swap_lr;
+        log(format!("lens order: {why}; swapping the halves (swap_lr = {})", self.settings.swap_lr));
+        self.sh().swap_lr = Some(self.settings.swap_lr);
+        self.start_source();
     }
 
     fn save_calibration(&mut self) {
@@ -994,9 +1234,109 @@ impl Worker {
                 self.calib_file = Some(o.calib);
                 self.calib = None;
                 self.model = None;
-                self.sh().calib.message = format!("Saved to {}", settings::calibration_path().display());
+                let mut sh = self.sh();
+                sh.calib.saved = true;
+                sh.calib.message =
+                    "Saved. Tracking uses this calibration from now on. Go to the Tracking tab, look at the screen and press Recenter.".into();
             }
             Err(e) => self.sh().calib.message = format!("Saving failed: {e:#}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::filter::OneEuroParams;
+    use crate::geom::Intrinsics;
+    use nalgebra::{Rotation3, Vector3};
+
+    #[test]
+    fn lens_order_is_decided_only_when_clear() {
+        let o = |positive: f32, matches: usize| LensOffset { disparity: 40.0, dy: 32.0, positive, matches };
+        assert_eq!(halves_swapped(&o(1.0, 13)), Some(false));
+        assert_eq!(halves_swapped(&o(0.0, 13)), Some(true));
+        // mixed signs or too few matches: wait for a better view
+        assert_eq!(halves_swapped(&o(0.5, 40)), None);
+        assert_eq!(halves_swapped(&o(0.0, 5)), None);
+    }
+
+    /// Board corners seen by a stereo camera, projected exactly (no image), for the solver.
+    fn board_views(spec: &BoardSpec, kl: &Intrinsics, kr: &Intrinsics, rel: &Pose) -> (Vec<Corners>, Vec<Corners>) {
+        let obj = spec.object_points();
+        let c = Vector3::new(spec.cols as f64 * spec.square_mm / 2.0, spec.rows as f64 * spec.square_mm / 2.0, 0.0);
+        let (mut lv, mut rv) = (Vec::new(), Vec::new());
+        for k in 0..14 {
+            let a = k as f64;
+            let r = Rotation3::from_scaled_axis(Vector3::new(0.35 * (a * 1.3).sin(), 0.4 * (a * 0.7).cos(), 0.2 * (a * 2.1).sin()));
+            let t = Vector3::new(32.0 + 90.0 * (a * 0.9).sin(), 60.0 * (a * 1.7).cos(), 550.0 + 20.0 * a);
+            let pose = Pose { r, t: t - r * c };
+            let proj = |k: &Intrinsics, p: &Pose| -> Corners {
+                obj.iter().map(|q| k.project(&p.apply(q)).map(|(u, v)| [u, v]).unwrap()).collect()
+            };
+            lv.push(proj(kl, &pose));
+            rv.push(proj(kr, &rel.compose(&pose)));
+        }
+        (lv, rv)
+    }
+
+    #[test]
+    fn calibration_puts_swapped_halves_right_by_itself() {
+        let spec = BoardSpec::default();
+        let kl = Intrinsics { fx: 760.0, fy: 762.0, cx: 640.0, cy: 400.0, dist: [-0.1, 0.03, 0.0, 0.0, 0.0] };
+        let kr = Intrinsics { fx: 765.0, fy: 766.0, cx: 636.0, cy: 432.0, dist: [-0.1, 0.03, 0.0, 0.0, 0.0] };
+        let rel = Pose::from_params(&[0.004, -0.01, 0.003, -64.0, 0.4, 0.8]);
+        let (lv, rv) = board_views(&spec, &kl, &kr, &rel);
+
+        let ok = solve_calibration(spec, &lv, &rv, (1280, 800), 64.0).unwrap();
+        assert!(!ok.swapped && ok.calib.tvec[0] < 0.0, "{:?}", ok.calib.tvec);
+
+        // the camera delivers the right lens in the left half
+        let fixed = solve_calibration(spec, &rv, &lv, (1280, 800), 64.0).unwrap();
+        assert!(fixed.swapped, "should have noticed the swapped halves");
+        assert!(fixed.calib.tvec[0] < 0.0 && (fixed.calib.baseline_mm() - 64.0).abs() < 1.0, "{:?}", fixed.calib.tvec);
+        assert!((fixed.calib.left.cy - kl.cy).abs() < 2.0, "left lens is the real left one: cy {}", fixed.calib.left.cy);
+        assert!(fixed.warnings.is_empty(), "{:?}", fixed.warnings);
+    }
+
+    #[test]
+    fn filter_dt_counts_frames_not_arrival_gaps() {
+        // first frame: one frame period
+        assert!((filter_dt(None, 1, 1.0 / 120.0) - 1.0 / 120.0).abs() < 1e-12);
+        // next frame, and three frames later (two replaced in the slot while we were busy)
+        assert!((filter_dt(Some(10), 11, 1.0 / 116.0) - 1.0 / 116.0).abs() < 1e-12);
+        assert!((filter_dt(Some(10), 13, 1.0 / 116.0) - 3.0 / 116.0).abs() < 1e-12);
+        // a restarted source (sequence went back) counts as one frame
+        assert!((filter_dt(Some(500), 1, 0.01) - 0.01).abs() < 1e-12);
+    }
+
+    /// The SVPRO camera delivers its 120 fps in pairs, ~0.01 ms apart, every 16 ms. Timing the
+    /// filter by arrival makes it all but ignore every second frame; counting frames doesn't.
+    #[test]
+    fn paired_delivery_is_smoothed_like_steady_delivery() {
+        let p = Settings::default().filter_rot;
+        let noise = |i: u64| {
+            let s = (i + 1).wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.4
+        };
+        // a slow 0.5 Hz, 10° head turn plus landmark noise, sampled evenly at 120 fps
+        let turning = |i: u64| 10.0 * (std::f64::consts::TAU * 0.5 * i as f64 / 120.0).sin();
+        let still = |_: u64| 0.0;
+        let run = |truth: &dyn Fn(u64) -> f64, dts: &dyn Fn(u64) -> f64, p: &OneEuroParams| {
+            let mut f = OneEuro::default();
+            let errs: Vec<f64> = (0..1200).map(|i| f.filter(truth(i) + noise(i), dts(i), p) - truth(i)).collect();
+            (errs[240..].iter().map(|e| e * e).sum::<f64>() / 960.0).sqrt()
+        };
+        let steady_dt = |_| 1.0 / 120.0;
+        let arrival_dt = |i: u64| if i % 2 == 1 { 0.00001 } else { 2.0 / 120.0 };
+        let frames_dt = |i: u64| filter_dt(Some(i), i + 1, 1.0 / 120.0);
+        for (name, truth) in [("turning", &turning as &dyn Fn(u64) -> f64), ("still", &still)] {
+            let steady = run(truth, &steady_dt, &p);
+            let paired_arrival = run(truth, &arrival_dt, &p);
+            let by_frames = run(truth, &frames_dt, &p);
+            eprintln!("{name}: RMS error steady {steady:.4}, paired timed by arrival {paired_arrival:.4}, paired timed by frame count {by_frames:.4}");
+            assert!((by_frames - steady).abs() < 1e-9);
+            assert!(paired_arrival > steady * 1.05, "{name}: arrival timing should be measurably worse");
         }
     }
 }

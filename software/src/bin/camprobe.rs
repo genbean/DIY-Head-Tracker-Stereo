@@ -2,7 +2,13 @@
 //! stereo camera's modes (delivered fps, decode cost, driver->app latency) and
 //! save sample left/right frames.
 //!
-//! Usage: camprobe [--device N] [--seconds S] [--out DIR] [--all-modes]
+//! Usage: camprobe [--device N] [--seconds S] [--out DIR] [--all-modes] [--only "MJPG 2560x800"]
+//!                 [--exposure E] [--gain G] [--sweep] [--record N] [--record-dir DIR]
+//!
+//! `--sweep` steps manual exposure over its range on the app's mode (fps and brightness per step).
+//!
+//! `--record N` then saves N consecutive left_/right_ PNG pairs from the mode the app would pick
+//! (default OUT/recording), for `pose_check` / `landmark_test --frames-dir`.
 
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -16,11 +22,23 @@ struct Args {
     seconds: f64,
     out: PathBuf,
     all_modes: bool,
+    /// Only benchmark modes whose "FORMAT WxH" contains this text.
+    only: Option<String>,
+    /// Manual exposure / gain (camera units) for the benchmark; None = camera's automatic setting.
+    exposure: Option<i32>,
+    gain: Option<i32>,
+    /// Save this many consecutive left_/right_ frame pairs from the chosen stereo mode.
+    record: usize,
+    /// Where recorded pairs go (default OUT/recording).
+    record_dir: Option<PathBuf>,
+    /// Sweep manual exposure over its whole range on the app's mode.
+    sweep: bool,
 }
 
 fn parse_args() -> Args {
     let reports = stereo_headtracker::settings::resource_dir().join("../docs/reports");
-    let mut a = Args { device: None, seconds: 3.0, out: reports, all_modes: false };
+    let mut a =
+        Args { device: None, seconds: 3.0, out: reports, all_modes: false, only: None, exposure: None, gain: None, record: 0, record_dir: None, sweep: false };
     let mut it = std::env::args().skip(1);
     while let Some(s) = it.next() {
         match s.as_str() {
@@ -28,6 +46,12 @@ fn parse_args() -> Args {
             "--seconds" => a.seconds = it.next().and_then(|v| v.parse().ok()).unwrap_or(3.0),
             "--out" => a.out = it.next().map(PathBuf::from).unwrap_or(a.out),
             "--all-modes" => a.all_modes = true,
+            "--only" => a.only = it.next(),
+            "--exposure" => a.exposure = it.next().and_then(|v| v.parse().ok()),
+            "--gain" => a.gain = it.next().and_then(|v| v.parse().ok()),
+            "--record" => a.record = it.next().and_then(|v| v.parse().ok()).unwrap_or(0),
+            "--record-dir" => a.record_dir = it.next().map(PathBuf::from),
+            "--sweep" => a.sweep = true,
             _ => eprintln!("ignoring arg {s}"),
         }
     }
@@ -112,8 +136,23 @@ fn main() -> Result<()> {
 
     // Benchmark: for each (format, size) take the fastest mode.
     let mut cam = Camera::open(dev)?;
+    let app_choice = stereo_headtracker::source::choose_mode(cam.modes(), None);
+    if let Some(m) = &app_choice {
+        println!("the app would pick: {m}");
+        writeln!(md, "The app picks **{m}** automatically (`source::choose_mode`).\n")?;
+    }
+    for (c, v) in [(CameraControl::Exposure, args.exposure), (CameraControl::Gain, args.gain)] {
+        if let Some(v) = v {
+            cam.set_control(c, v, false)?;
+        }
+    }
+    let ctl_desc = format!("exposure {}, gain {}", ctl(&cam, CameraControl::Exposure), ctl(&cam, CameraControl::Gain));
+    println!("controls: {ctl_desc}");
     let mut best: BTreeMap<(String, u32, u32), VideoMode> = BTreeMap::new();
     for m in cam.modes() {
+        if args.only.as_ref().is_some_and(|o| !format!("{} {}x{}", m.format, m.width, m.height).contains(o.as_str())) {
+            continue;
+        }
         let k = (m.format.to_string(), m.width, m.height);
         if args.all_modes {
             best.insert((format!("{}#{}", m.format, m.index), m.width, m.height), m.clone());
@@ -124,13 +163,15 @@ fn main() -> Result<()> {
     writeln!(md, "## Benchmark of device [{dev}] {}\n", cam.info.name)?;
     writeln!(
         md,
-        "{:.1} s per mode. *Delivered fps* from sample timestamps; *decode* is CPU time to get 8-bit luma; \
-         *driver→app* is MFSampleExtension_DeviceReferenceSystemTime to ReadSample return (excludes exposure and USB transfer before the driver stamps the frame).\n",
+        "{:.1} s per mode, {ctl_desc}. *Delivered fps* from sample timestamps. *Interval* percentiles are from the \
+         sample timestamps and, in brackets, from the time ReadSample returned. *Gaps* count intervals longer than 1.5× the \
+         nominal frame time. *Decode* is CPU time to get 8-bit luma. *Driver→app* is MFSampleExtension_DeviceReferenceSystemTime \
+         to ReadSample return (blank when the driver doesn't stamp frames).\n",
         args.seconds
     )?;
     writeln!(
         md,
-        "| mode | nominal fps | delivered fps | frame interval sd (ms) | dropped? | decode mean / p99 (ms) | driver→app mean / p99 (ms) | mean level L / R | bytes/frame |\n|---|---|---|---|---|---|---|---|---|"
+        "| mode | nominal fps | delivered fps | interval p5 / p50 / p95 ms (arrival) | gaps | repeated frames | decode mean / p99 (ms) | driver→app mean / p99 (ms) | mean level L / R | bytes/frame |\n|---|---|---|---|---|---|---|---|---|---|"
     )?;
 
     let modes: Vec<VideoMode> = best.into_values().collect();
@@ -147,6 +188,9 @@ fn main() -> Result<()> {
             let _ = cam.read();
         }
         let mut ts = Vec::new();
+        let mut arrivals = Vec::new();
+        let mut prev_data: Option<Vec<u8>> = None;
+        let mut repeats = 0usize;
         let mut dec_ms = Vec::new();
         let mut lat_ms = Vec::new();
         let mut bytes = Vec::new();
@@ -169,6 +213,12 @@ fn main() -> Result<()> {
                 }
             };
             ts.push(f.sample_time as f64 / 1e4);
+            arrivals.push(f.received_system_time as f64 / 1e4);
+            // A repeated frame is byte-identical (real frames always differ by sensor noise).
+            if prev_data.as_ref().is_some_and(|p: &Vec<u8>| *p == f.data) {
+                repeats += 1;
+            }
+            prev_data = Some(f.data.clone());
             bytes.push(f.data.len() as f64);
             if let Some(dst) = f.device_system_time {
                 lat_ms.push((f.received_system_time - dst as i64) as f64 / 1e4);
@@ -200,31 +250,168 @@ fn main() -> Result<()> {
             }
         }
         let intervals: Vec<f64> = ts.windows(2).map(|w| w[1] - w[0]).collect();
-        let (iv_mean, iv_sd, _, _) = stats(&intervals);
+        let arr_iv: Vec<f64> = arrivals.windows(2).map(|w| w[1] - w[0]).collect();
+        let (iv_mean, _, _, _) = stats(&intervals);
         let delivered = 1000.0 / iv_mean;
         let nominal_iv = 1000.0 / m.fps();
         let dropped = intervals.iter().filter(|&&d| d > nominal_iv * 1.5).count();
         let (dm, _, _, dp99) = stats(&dec_ms);
         let (lm, _, _, lp99) = stats(&lat_ms);
         let (bm, _, _, _) = stats(&bytes);
+        let pc = |v: &[f64]| (percentile(v, 0.05), percentile(v, 0.5), percentile(v, 0.95));
+        let (s5, s50, s95) = pc(&intervals);
+        let (a5, a50, a95) = pc(&arr_iv);
         println!(
-            "{:.1} fps delivered, decode {:.2} ms (p99 {:.2}), driver->app {:.2} ms, {} long gaps, {:.0} kB/frame",
-            delivered,
-            dm,
-            dp99,
-            lm,
-            dropped,
+            "{delivered:.1} fps delivered, interval p5/p50/p95 {s5:.2}/{s50:.2}/{s95:.2} ms (arrival {a5:.2}/{a50:.2}/{a95:.2}), \
+             decode {dm:.2} ms (p99 {dp99:.2}), driver->app {lm:.2} ms, {dropped} long gaps, {repeats} repeated frames, {:.0} kB/frame",
             bm / 1024.0
         );
+        let opt = |v: f64| if v.is_nan() { String::new() } else { format!("{v:.2}") };
         writeln!(
             md,
-            "| {} | {:.1} | {:.1} | {:.2} | {} gaps / {} frames | {:.2} / {:.2} | {:.2} / {:.2} | {:.0} / {:.0} | {:.0} kB |",
-            m, m.fps(), delivered, iv_sd, dropped, ts.len(), dm, dp99, lm, lp99, levels.0, levels.1, bm / 1024.0
+            "| {} | {:.1} | {:.1} | {s5:.1} / {s50:.1} / {s95:.1} ({a5:.1} / {a50:.1} / {a95:.1}) | {} / {} frames | {} | {:.2} / {:.2} | {} / {} | {:.0} / {:.0} | {:.0} kB |",
+            m, m.fps(), delivered, dropped, ts.len(), repeats, dm, dp99, opt(lm), opt(lp99), levels.0, levels.1, bm / 1024.0
         )?;
+    }
+    // Lens order and vertical alignment, from one frame of the app's mode.
+    if let Some(m) = &app_choice {
+        cam.set_mode(m.index)?;
+        let warm = Instant::now();
+        while warm.elapsed().as_secs_f64() < 0.5 {
+            let _ = cam.read();
+        }
+        let mut img = GrayImage::default();
+        let f = loop {
+            if let Some(f) = cam.read()? {
+                break f;
+            }
+        };
+        decode_to_gray(m.format, m.width, m.height, &f.data, &mut img)?;
+        let (l, r) = split_stereo(&img, StereoLayout::SideBySide, false);
+        writeln!(md, "## Lens order ({m})\n")?;
+        let t = Instant::now();
+        let offset = stereo_headtracker::align::lens_offset(&l, &r);
+        println!("lens_offset took {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+        match offset {
+            Some(o) => {
+                let verdict = if o.positive > 0.8 {
+                    "left half = left lens (correct, no swap needed)"
+                } else if o.positive < 0.2 {
+                    "**halves swapped**: tick Swap left / right"
+                } else {
+                    "unclear (scene too flat or too far)"
+                };
+                println!(
+                    "lens order: median disparity {:+.1} px ({:.0} % positive), vertical offset {:+.1} px over {} points: {verdict}",
+                    o.disparity,
+                    o.positive * 100.0,
+                    o.dy,
+                    o.matches
+                );
+                writeln!(
+                    md,
+                    "Matched {} textured points between the halves: median disparity x_left − x_right {:+.1} px \
+                     ({:.0} % positive), median vertical offset y_right − y_left {:+.1} px. Verdict: {verdict}.\n",
+                    o.matches,
+                    o.disparity,
+                    o.positive * 100.0,
+                    o.dy
+                )?;
+            }
+            None => writeln!(md, "Too few textured points matched to tell (point the camera at a detailed scene).\n")?,
+        }
     }
     std::fs::write(args.out.join("camera_modes.md"), &md)?;
     println!("wrote {}", args.out.join("camera_modes.md").display());
+
+    if args.sweep {
+        // Exposure sweep on the mode the app picks: how frame rate and brightness depend on exposure.
+        let m = app_choice.clone().ok_or_else(|| anyhow::anyhow!("no stereo mode to sweep"))?;
+        cam.set_mode(m.index)?;
+        let r = cam.control_range(CameraControl::Exposure).ok_or_else(|| anyhow::anyhow!("no exposure control"))?;
+        writeln!(md, "## Exposure sweep, {m}, gain {}\n", ctl(&cam, CameraControl::Gain))?;
+        writeln!(md, "| exposure | delivered fps | mean level L / R | p99 level L |\n|---|---|---|---|")?;
+        let mut img = GrayImage::default();
+        for e in r.min..=r.max {
+            cam.set_control(CameraControl::Exposure, e, false)?;
+            let warm = Instant::now();
+            while warm.elapsed().as_secs_f64() < 0.4 {
+                let _ = cam.read();
+            }
+            let (mut first, mut last, mut n) = (None, 0i64, 0usize);
+            let mut level = (0.0, 0.0, 0u8);
+            let t0 = Instant::now();
+            while t0.elapsed().as_secs_f64() < 1.5 {
+                let Some(f) = cam.read()? else { continue };
+                first.get_or_insert(f.received_system_time);
+                last = f.received_system_time;
+                n += 1;
+                if n == 10 {
+                    decode_to_gray(m.format, m.width, m.height, &f.data, &mut img)?;
+                    let (l, r) = split_stereo(&img, StereoLayout::SideBySide, false);
+                    let mut h = l.data.clone();
+                    h.sort_unstable();
+                    level = (l.mean(), r.mean(), h[h.len() * 99 / 100]);
+                }
+            }
+            let fps = (n.saturating_sub(1)) as f64 / ((last - first.unwrap_or(last)) as f64 / 1e7);
+            println!("exposure {e:3}: {fps:6.1} fps, level {:.0} / {:.0}, p99 {}", level.0, level.1, level.2);
+            writeln!(md, "| {e} | {fps:.1} | {:.0} / {:.0} | {} |", level.0, level.1, level.2)?;
+        }
+        let (v, auto) = stereo_headtracker::source::startup_control(&r, args.exposure);
+        cam.set_control(CameraControl::Exposure, v, auto)?;
+        writeln!(md)?;
+        std::fs::write(args.out.join("camera_modes.md"), &md)?;
+    }
+
+    if args.record > 0 {
+        let m = app_choice.ok_or_else(|| anyhow::anyhow!("no stereo mode to record"))?;
+        let dir = args.record_dir.clone().unwrap_or_else(|| args.out.join("recording"));
+        std::fs::create_dir_all(&dir)?;
+        cam.set_mode(m.index)?;
+        let warm = Instant::now();
+        while warm.elapsed().as_secs_f64() < 1.0 {
+            let _ = cam.read();
+        }
+        // Keep the raw buffers in memory and write the PNGs afterwards, so disk speed can't drop frames.
+        let mut raw = Vec::with_capacity(args.record);
+        while raw.len() < args.record {
+            if let Some(f) = cam.read()? {
+                raw.push(f.data);
+            }
+        }
+        let mut img = GrayImage::default();
+        for (i, data) in raw.iter().enumerate() {
+            decode_to_gray(m.format, m.width, m.height, data, &mut img)?;
+            let (l, r) = split_stereo(&img, StereoLayout::SideBySide, false);
+            l.save_png(&dir.join(format!("left_{i:04}.png")))?;
+            r.save_png(&dir.join(format!("right_{i:04}.png")))?;
+        }
+        println!("recorded {} frame pairs in {m} to {}", raw.len(), dir.display());
+    }
+    // The camera keeps control values after we exit: hand it back in automatic / default state.
+    for c in [CameraControl::Exposure, CameraControl::Gain] {
+        if let Some(r) = cam.control_range(c) {
+            let (v, auto) = stereo_headtracker::source::startup_control(&r, None);
+            let _ = cam.set_control(c, v, auto);
+        }
+    }
     Ok(())
+}
+
+/// "value (auto|manual)" of a control, or n/a.
+fn ctl(cam: &Camera, c: CameraControl) -> String {
+    cam.control_range(c)
+        .map_or("n/a".to_string(), |r| format!("{} ({})", r.current, if r.current_flags & 1 != 0 { "auto" } else { "manual" }))
+}
+
+fn percentile(v: &[f64], p: f64) -> f64 {
+    if v.is_empty() {
+        return f64::NAN;
+    }
+    let mut s = v.to_vec();
+    s.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    s[((s.len() as f64 * p) as usize).min(s.len() - 1)]
 }
 
 fn chrono_like_now() -> String {

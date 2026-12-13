@@ -2143,6 +2143,7 @@ dependencies = [
  "ort",
  "serde",
  "serde_json",
+ "usb-keys-protocol",
  "windows",
  "zune-core 0.4.12",
  "zune-jpeg 0.4.21",
@@ -2350,6 +2351,10 @@ dependencies = [
  "httparse",
  "log",
 ]
+
+[[package]]
+name = "usb-keys-protocol"
+version = "0.1.0"
 
 [[package]]
 name = "utf8-zero"

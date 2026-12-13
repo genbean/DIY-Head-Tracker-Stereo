@@ -2,7 +2,8 @@
 //! for anti-cheat, and sends (or doesn't) the profile's keys and mouse movement.
 
 use super::anticheat::{self, Finding};
-use super::{exe_file_name, profile_for, win, Engine, GameProfile, KeyMouseSettings};
+use super::device::{Device, DeviceStatus};
+use super::{exe_file_name, profile_for, win, Engine, Event, GameProfile, KeyMouseSettings, SendVia};
 use crate::settings::log;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -19,6 +20,8 @@ pub enum State {
     NoGame,
     /// The game in front has anti-cheat and the profile doesn't allow sending anyway.
     Blocked,
+    /// Set to send only through the USB key device, and it isn't plugged in.
+    NoDevice,
     /// The game is in front but the head isn't tracked: nothing held.
     NotTracking,
     /// Sending to the game in front.
@@ -47,6 +50,18 @@ pub struct Status {
     pub error: Option<String>,
     /// The game runs as administrator and this program doesn't: Windows drops the input.
     pub needs_admin: bool,
+    /// How input reaches the game now (None: no way, or not sending).
+    pub via: Option<Via>,
+    pub device: DeviceStatus,
+}
+
+/// The path key presses take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Via {
+    /// Windows' SendInput (marked as coming from a program).
+    Windows,
+    /// The USB key device (a real keyboard and mouse to Windows and the game).
+    Device,
 }
 
 /// Windows' own programs that are never games.
@@ -82,6 +97,10 @@ pub struct Runner {
     last: (State, Option<usize>),
     own_exe: String,
     error: Option<String>,
+    /// The USB key device (started the first time it is wanted).
+    device: Option<Device>,
+    /// Path the keys held now went out by.
+    via: Option<Via>,
 }
 
 impl Default for Runner {
@@ -112,6 +131,35 @@ impl Runner {
             last: (State::Off, None),
             own_exe,
             error: None,
+            device: None,
+            via: None,
+        }
+    }
+
+    /// Send events by one path. The device takes the whole state (keys held now) rather than
+    /// the presses and releases, so it is told every step.
+    fn deliver(&mut self, via: Option<Via>, events: &[Event]) {
+        match via {
+            Some(Via::Windows) if !events.is_empty() => match win::send(events) {
+                Ok(()) => self.error = None,
+                Err(e) => {
+                    if self.error.as_ref() != Some(&e) {
+                        log(format!("key/mouse output: {e}"));
+                    }
+                    self.error = Some(e);
+                }
+            },
+            Some(Via::Device) => {
+                let (dx, dy) = events.iter().fold((0, 0), |(x, y), e| match e {
+                    Event::Mouse { dx, dy } => (x + dx, y + dy),
+                    _ => (x, y),
+                });
+                if let Some(d) = &self.device {
+                    d.set(&self.engine.keys_down(), dx, dy);
+                }
+                self.error = None;
+            }
+            _ => {}
         }
     }
 
@@ -157,14 +205,38 @@ impl Runner {
             }
         }
 
+        // the USB key device: looked for unless the user chose Windows only
+        let want_device = s.enabled && s.send_via != SendVia::Windows;
+        if want_device && self.device.is_none() {
+            self.device = Some(Device::start());
+        }
+        if let Some(d) = &self.device {
+            d.want(want_device);
+        }
+        let device = self.device.as_ref().map(Device::status).unwrap_or_default();
+        let via = match s.send_via {
+            SendVia::Windows => Some(Via::Windows),
+            SendVia::UsbDevice => device.connected.then_some(Via::Device),
+            SendVia::Auto => Some(if device.connected { Via::Device } else { Via::Windows }),
+        };
+
         let state = match idx {
             _ if !s.enabled => State::Off,
             _ if self.paused => State::Paused,
             None => State::NoGame,
             Some(i) if !found.is_empty() && !s.profiles[i].allow_with_anticheat => State::Blocked,
+            Some(_) if via.is_none() => State::NoDevice,
             Some(_) if pose.is_none() => State::NotTracking,
             Some(_) => State::Active,
         };
+
+        // device plugged in or out, or the setting changed: let go by the old path first
+        if via != self.via {
+            let up = self.engine.release_all();
+            self.deliver(self.via, &up);
+            self.sending = None;
+            self.via = via;
+        }
 
         // the engine that sends: only for the game in front, and only while allowed
         let mut events = Vec::new();
@@ -184,17 +256,7 @@ impl Runner {
                 self.sending = None;
             }
         }
-        if !events.is_empty() {
-            match win::send(&events) {
-                Ok(()) => self.error = None,
-                Err(e) => {
-                    if self.error.as_ref() != Some(&e) {
-                        log(format!("key/mouse output: {e}"));
-                    }
-                    self.error = Some(e);
-                }
-            }
-        }
+        self.deliver(via, &events);
 
         // what the display shows: the sending engine when active, otherwise a dry run of the
         // game's profile or the one being edited
@@ -223,13 +285,23 @@ impl Runner {
                 if fg_name.is_empty() { String::new() } else { format!(" (in front now: {fg_name})") }
             ),
             (State::Blocked, Some(i)) => format!(
-                "Not sending to {}: {} found ({}). Anti-cheat may treat key presses from another program as cheating.",
+                "Not sending to {}: {} found ({}). Its rules may forbid input from other programs or devices. \
+                 If you are sure they allow it, tick \"Send even if anti-cheat is found\" for this game.",
                 game(i),
                 found.iter().map(|f| f.name).collect::<Vec<_>>().join(", "),
                 found.iter().map(|f| f.evidence.as_str()).collect::<Vec<_>>().join("; ")
             ),
+            (State::NoDevice, Some(i)) => format!(
+                "{} is in front, but the USB key device isn't plugged in, so nothing is sent. \
+                 Plug it in, or choose another way under \"Send through\".",
+                game(i)
+            ),
             (State::NotTracking, Some(i)) => format!("{} is in front, but your head isn't being tracked: no keys are held.", game(i)),
-            (State::Active, Some(i)) => format!("Sending to {} ({fg_name}).", game(i)),
+            (State::Active, Some(i)) => format!(
+                "Sending to {} ({fg_name}) through {}.",
+                game(i),
+                if via == Some(Via::Device) { "the USB key device" } else { "Windows" }
+            ),
             _ => String::new(),
         };
         if (state, idx) != self.last {
@@ -247,14 +319,18 @@ impl Runner {
             anticheat: found,
             recent: self.recent.clone(),
             error: self.error.clone(),
-            needs_admin: idx.is_some() && self.fg_elevated && !self.self_elevated,
+            needs_admin: idx.is_some() && via == Some(Via::Windows) && self.fg_elevated && !self.self_elevated,
+            via,
+            device,
         }
     }
 }
 
 impl Drop for Runner {
-    /// Never leave a key held down when the tracker stops.
+    /// Never leave a key held down when the tracker stops (the device lets go by itself too,
+    /// once it hears nothing for half a second).
     fn drop(&mut self) {
-        let _ = win::send(&self.engine.release_all());
+        let up = self.engine.release_all();
+        self.deliver(self.via, &up);
     }
 }

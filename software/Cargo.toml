@@ -16,6 +16,8 @@ egui_plot = "0.39.0"
 nalgebra = "0.35.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+# messages to the USB key device (shared with its firmware)
+usb-keys-protocol = { path = "usb-keys/protocol" }
 
 [dependencies.windows]
 version = "0.101"
@@ -36,6 +38,10 @@ features = [
     "Win32_System_Registry",
     "Win32_Networking_WinHttp",
     "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
 ]
 
 [profile.release]

@@ -66,8 +66,16 @@ that don't read TrackIR / freetrack: lean with a head tilt, crouch by lowering t
   front, the profile changes, the Calibration tab is open, output is paused or turned off, or the app exits.
 - **On / off key**: a second global binding in [hotkey.rs](src/hotkey.rs). The hooks ignore injected input,
   so the app's own key presses never trigger it.
-- **Sending** ([win.rs](src/keymouse/win.rs)): `SendInput` with scan codes, which DirectInput / raw-input games read.
-  A game running as administrator ignores input from a program that isn't; the app detects that and says so.
+- **Sending**, by one of two paths ("Send through": Automatic, USB key device only, Windows only):
+  - **USB key device** ([usb-keys/](usb-keys/README.md), [device.rs](src/keymouse/device.rs)): an RP2040 board
+    that Windows sees as a USB keyboard and mouse. Its presses reach the game as a real keyboard's.
+    The app writes the full key state to the board from its own thread, at every change and every 100 ms.
+    The board lets go of everything after 0.5 s without a message.
+    Install button: copies the firmware onto a board in boot mode ([flash.rs](src/keymouse/flash.rs)).
+  - **Windows** ([win.rs](src/keymouse/win.rs)): `SendInput` with scan codes, which DirectInput / raw-input
+    games read. Windows marks these presses as coming from a program. A game running as administrator
+    ignores them from a program that isn't; the app detects that and says so.
+  - Automatic uses the board when it is plugged in. Keys are released by the old path when the path changes.
 - **Anti-cheat** ([anticheat.rs](src/keymouse/anticheat.rs)): before sending, it looks for
   - anti-cheat processes: Easy Anti-Cheat, BattlEye, EA, FACEIT, PunkBuster, GameGuard, XIGNCODE3, ACE.
     Riot Vanguard counts only for Riot's games, since it runs all the time;
@@ -142,6 +150,7 @@ Steps:
 | `src/bin/` | Dev and test tools (below) |
 | `src/trackir/main.rs` | Stand-in `TrackIR.exe`: waits for the app's process to exit |
 | `game-dlls/` | Separate workspace with the two DLLs games load. No dependencies, static C runtime |
+| `usb-keys/` | The USB key device: shared protocol crate, RP2040 firmware (its own workspace) and the built `.uf2` |
 | `models/` | The ONNX face models, with `SHA256SUMS` and their licences |
 | `installer/` | `build.ps1`, the Inno Setup script, the end-user readme and third-party licences |
 | `assets/` | The app icon and Windows resource file |
@@ -185,6 +194,8 @@ Settings, calibration and the log are kept in `%APPDATA%\StereoHeadTracker`.
 |---|---|
 | `cargo test --release --lib` | Unit tests: geometry, LM, checkerboard detector, stereo calibration recovery, calibration guidance, grading and live check, lens order and offset, pose jitter, UDP packet, curves, game keys (hysteresis, hold / tap, release on loss, mouse look, profile matching, anti-cheat detection), game key table, update check (version comparison, GitHub answers with the network mocked, install detection) |
 | `cargo test --release --manifest-path game-dlls/Cargo.toml` | NPClient signature and encryption round trip |
+| `cargo test --manifest-path usb-keys/protocol/Cargo.toml` | USB key device: report descriptor, messages, the board's logic, key codes |
+| `make_uf2 FIRMWARE.elf OUT.uf2` | Turns the USB key device's firmware into the file its boot drive takes ([usb-keys/README.md](usb-keys/README.md)) |
 | `cargo run --release --bin make_testdata` | Renders a synthetic stereo board sequence and a 3D face sequence with ground truth into `testdata/synthetic` |
 | `cargo run --release --bin e2e_test` | Headless end to end test: calibration wizard, then tracking, then UDP. Writes [docs/reports/e2e_synthetic.md](../docs/reports/e2e_synthetic.md) |
 | `game_client_test --self [game id]` | Acts as a game: loads the DLLs via the registry, registers as a TrackIR game (default 1006, DCS, encrypted), decrypts, checks checksum and values for both protocols |
@@ -224,3 +235,4 @@ On synthetic data (see the e2e report):
 - Game keys in a real game. The rule engine and anti-cheat detection are unit-tested. The process list
   was read on the live system. Key sending and the foreground-window check were not run while someone was
   at the desktop.
+- The USB key device on a real board: the firmware builds and its logic is unit-tested, but it hasn't run on an RP2040 yet.

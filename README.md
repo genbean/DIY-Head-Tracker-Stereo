@@ -18,7 +18,7 @@ You don't wear anything: no hat clip, no reflectors, no LEDs on your head.
 | **Mount** | Hooks over the monitor's top, following its curve. It tilts −15° to +15° and has a kickstand behind. |
 | **Power** | One USB 2.0 cable. A button on the pod switches the camera on and off, and a green light shows when it is on. |
 | **Software** | One Windows program with a GUI: capture, stereo calibration, face landmarks, pose, smoothing, response curves and game output |
-| **Games** | 64-bit TrackIR and freetrack games, with opentrack's game list. Optional UDP output in opentrack's format. For games without head tracking: key presses and mouse look (lean, crouch, free look), with a profile per game, picked automatically. It sends nothing where it finds anti-cheat. |
+| **Games** | 64-bit TrackIR and freetrack games, with opentrack's game list. Optional UDP output in opentrack's format. For games without head tracking: key presses and mouse look (lean, crouch, free look), with a profile per game, picked automatically. It sends nothing where it finds anti-cheat. An optional RP2040 board (about $4) sends them as a real USB keyboard and mouse. |
 
 ## Repository layout
 

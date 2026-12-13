@@ -4,8 +4,9 @@ use crate::ui_kit::{card, form, hint, page, row, GAP, LABEL_W};
 use crate::App;
 use eframe::egui::{self, Color32, RichText};
 use stereo_headtracker::hotkey;
-use stereo_headtracker::keymouse::runner::{State, Status};
-use stereo_headtracker::keymouse::{GameProfile, KeyMode, KeyRule, AXIS_DIRECTIONS, AXIS_NAMES, AXIS_UNITS};
+use stereo_headtracker::keymouse::device::unsupported_keys;
+use stereo_headtracker::keymouse::runner::{State, Status, Via};
+use stereo_headtracker::keymouse::{flash, GameProfile, KeyMode, KeyRule, SendVia, AXIS_DIRECTIONS, AXIS_NAMES, AXIS_UNITS};
 use stereo_headtracker::settings::{binding_name, Binding, MouseButton};
 
 /// What the next key pressed is for.
@@ -80,11 +81,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         if ui.available_width() >= TWO_COLUMNS_FROM {
             ui.columns(2, |c| {
                 status(app, &mut c[0], &st);
-                anticheat_note(&mut c[0]);
+                device_card(app, &mut c[0], &st);
                 profiles(app, &mut c[1], &st);
+                anticheat_note(&mut c[1]);
             });
         } else {
             status(app, ui, &st);
+            device_card(app, ui, &st);
             profiles(app, ui, &st);
             anticheat_note(ui);
         }
@@ -97,7 +100,7 @@ fn state_colour(s: State) -> Color32 {
     match s {
         State::Active => Color32::from_rgb(90, 220, 110),
         State::Blocked => Color32::from_rgb(255, 120, 80),
-        State::NotTracking | State::Paused => Color32::YELLOW,
+        State::NotTracking | State::Paused | State::NoDevice => Color32::YELLOW,
         State::Off | State::NoGame => Color32::GRAY,
     }
 }
@@ -133,6 +136,20 @@ fn status(app: &mut App, ui: &mut egui::Ui, st: &Status) {
         }
         ui.add_space(6.0);
         form(ui, "keys_status", LABEL_W, |ui| {
+            row(ui, "Send through", |ui| {
+                ui.radio_value(&mut km.send_via, SendVia::Auto, "Automatic")
+                    .on_hover_text("The USB key device when it is plugged in, otherwise Windows");
+                ui.radio_value(&mut km.send_via, SendVia::UsbDevice, "USB key device only");
+                ui.radio_value(&mut km.send_via, SendVia::Windows, "Windows only");
+            });
+            row(ui, "Keys go out by", |ui| {
+                let (t, c) = match st.via {
+                    Some(Via::Device) => ("USB key device: a real keyboard and mouse to the game", Color32::from_rgb(90, 220, 110)),
+                    Some(Via::Windows) => ("Windows: marked as coming from a program", Color32::from_rgb(230, 200, 90)),
+                    None => ("nothing (USB key device not plugged in)", Color32::GRAY),
+                };
+                ui.label(RichText::new(t).color(c));
+            });
             row(ui, "Program in front", |ui| {
                 ui.label(if st.foreground.is_empty() { "none".to_string() } else { st.foreground.clone() });
             });
@@ -165,21 +182,64 @@ fn status(app: &mut App, ui: &mut egui::Ui, st: &Status) {
     });
 }
 
+fn device_card(app: &mut App, ui: &mut egui::Ui, st: &Status) {
+    card(ui, "USB key device", |ui| {
+        hint(
+            ui,
+            "A small RP2040 board (a Raspberry Pi Pico or Waveshare RP2040-Zero, a few dollars) plugged into any USB port. \
+             Windows sees it as an ordinary USB keyboard and mouse, so its key presses reach the game exactly as a \
+             keyboard's do. Without it, the app sends key presses through Windows, which marks them as coming from a program.",
+        );
+        ui.add_space(4.0);
+        let (t, c) = if st.device.connected {
+            ("Connected", Color32::from_rgb(90, 220, 110))
+        } else {
+            ("Not found", Color32::GRAY)
+        };
+        ui.horizontal(|ui| {
+            ui.label("Device:");
+            ui.label(RichText::new(t).color(c).strong());
+            if let Some(e) = &st.device.error {
+                ui.label(RichText::new(format!("(last problem: {e})")).weak());
+            }
+        });
+        if !st.device.connected {
+            ui.add_space(4.0);
+            ui.label(RichText::new("Setting up a new board (once):").strong());
+            hint(ui, "1. Hold the board's BOOT button while plugging it in, then let go. A drive called RPI-RP2 appears.");
+            hint(ui, "2. Click Install. The app copies its firmware onto the board, which restarts as the key device.");
+            ui.horizontal(|ui| {
+                if ui.button("Install").clicked() {
+                    app.flash_msg = Some(flash::install());
+                }
+                if let Some(r) = &app.flash_msg {
+                    let (t, c) = match r {
+                        Ok(t) => (t, Color32::from_rgb(90, 220, 110)),
+                        Err(t) => (t, Color32::from_rgb(255, 150, 110)),
+                    };
+                    ui.add(egui::Label::new(RichText::new(t).color(c)).wrap());
+                }
+            });
+        }
+    });
+}
+
 fn anticheat_note(ui: &mut egui::Ui) {
     card(ui, "Anti-cheat and bans", |ui| {
         hint(
             ui,
-            "Key presses from this app reach the game the same way as from any macro or remapping tool, and Windows \
-             marks them as coming from a program rather than a keyboard. Anti-cheat software can see that, and some \
-             games forbid input from other programs in their rules even when it gives no advantage.",
+            "Through Windows, key presses reach the game the same way as from any macro or remapping tool, and \
+             Windows marks them as coming from a program rather than a keyboard. Anti-cheat software can see that. \
+             The USB key device's presses carry no such mark: to the game it is a keyboard and mouse.",
         );
         ui.add_space(4.0);
         hint(
             ui,
-            "So the app looks for anti-cheat (Easy Anti-Cheat, BattlEye, Vanguard, FACEIT, EA, PunkBuster and others) \
-             in the game's folder and among running programs, and sends nothing to a game where it finds any. \
-             Finding nothing is not a promise: some anti-cheat runs on the game's servers and can't be seen from here \
-             (Valve's VAC, for one). Use it in single-player and offline games, or check the game's rules first.",
+            "Either way, some games forbid input from anything but you in their rules, even when it gives no advantage. \
+             So the app looks for anti-cheat (Easy Anti-Cheat, BattlEye, Vanguard, FACEIT, EA, PunkBuster and others) \
+             in the game's folder and among running programs, and sends nothing to a game where it finds any unless \
+             you allow it for that game. Finding nothing is not a promise: some anti-cheat runs on the game's servers \
+             (Valve's VAC, for one). Single-player and offline games are safe; for online games, check the rules.",
         );
     });
 }
@@ -308,10 +368,12 @@ fn profiles(app: &mut App, ui: &mut egui::Ui, st: &Status) {
 /// Rules and mouse look of the selected game.
 fn profile_rules(app: &mut App, ui: &mut egui::Ui, st: &Status, pose: &[f64; 6]) {
     let App { settings, learn, learning_key, .. } = app;
+    let recenter = settings.recenter_binding;
     let km = &mut settings.keymouse;
     if km.profiles.is_empty() {
         return;
     }
+    let (toggle, maybe_device) = (km.toggle_binding, km.send_via != SendVia::Windows);
     let pi = km.selected.min(km.profiles.len() - 1);
     let active: Vec<bool> = if st.shown == Some(pi) { st.rule_active.clone() } else { Vec::new() };
     let p = &mut km.profiles[pi];
@@ -319,6 +381,25 @@ fn profile_rules(app: &mut App, ui: &mut egui::Ui, st: &Status, pose: &[f64; 6])
 
     card(ui, &format!("Head movement to key: {game}"), |ui| {
         rules(ui, p, pi, &active, pose, learn, learning_key);
+        let keys: Vec<u32> = p.rules.iter().filter(|r| r.enabled).map(|r| r.key).collect();
+        let warn = |ui: &mut egui::Ui, t: String| {
+            ui.add(egui::Label::new(RichText::new(t).color(Color32::from_rgb(255, 170, 90))).wrap());
+        };
+        if maybe_device {
+            // the device's presses are real key presses: the app's own key bindings see them
+            for (b, what) in [(recenter, "Recenter"), (toggle, "On / off")] {
+                if let Some(Binding::Key(vk)) = b {
+                    if keys.contains(&vk) {
+                        warn(ui, format!("{} is also your {what} key: with the USB key device, a rule pressing it would set that off too. Pick another key.", key_name(vk)));
+                    }
+                }
+            }
+            let bad = unsupported_keys(&keys);
+            if !bad.is_empty() {
+                let names: Vec<String> = bad.iter().map(|&k| key_name(k)).collect();
+                warn(ui, format!("The USB key device can't press {}: those rules only work through Windows.", names.join(", ")));
+            }
+        }
         ui.horizontal(|ui| {
             if ui.button("Add rule").clicked() {
                 p.rules.push(KeyRule::default());
@@ -407,7 +488,7 @@ fn rules(ui: &mut egui::Ui, p: &mut GameProfile, pi: usize, active: &[bool], pos
                 let c = if on { Color32::from_rgb(90, 220, 110) } else { ui.visuals().weak_text_color().gamma_multiply(0.5) };
                 ui.painter().circle_filled(rect.center(), 5.0, c);
             });
-            ui.add(egui::TextEdit::singleline(&mut r.label).hint_text("Lean left").desired_width(130.0));
+            ui.add_sized([130.0, 22.0], egui::TextEdit::singleline(&mut r.label).hint_text("Lean left"));
             ui.horizontal(|ui| {
                 let a = r.axis.min(5);
                 egui::ComboBox::from_id_salt(("axis", pi, ri)).width(170.0).selected_text(AXIS_NAMES[a]).show_ui(ui, |ui| {

@@ -54,6 +54,7 @@ Source: "{#StageDir}\msvcp140.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\msvcp140_1.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StageDir}\models\*"; DestDir: "{app}\models"; Flags: ignoreversion
 Source: "{#StageDir}\boards\*"; DestDir: "{app}\boards"; Flags: ignoreversion
+Source: "{#StageDir}\usb-keys\*"; DestDir: "{app}\usb-keys"; Flags: ignoreversion
 Source: "{#StageDir}\licenses\*"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "{#StageDir}\README.txt"; DestDir: "{app}"; Flags: ignoreversion isreadme
 

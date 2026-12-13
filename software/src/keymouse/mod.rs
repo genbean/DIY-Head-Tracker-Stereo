@@ -9,6 +9,8 @@
 //! Windows side (SendInput, which window is in front, process list) is in `win`.
 
 pub mod anticheat;
+pub mod device;
+pub mod flash;
 pub mod runner;
 pub mod win;
 
@@ -153,12 +155,26 @@ pub fn profile_for(profiles: &[GameProfile], exe: &str) -> Option<usize> {
     profiles.iter().position(|p| p.matches(exe))
 }
 
+/// How key presses and mouse movement reach the game.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SendVia {
+    /// The USB key device when it is plugged in, otherwise Windows.
+    #[default]
+    Auto,
+    /// Only the USB key device: nothing is sent while it is unplugged.
+    UsbDevice,
+    /// Windows' SendInput: no hardware needed, but games and anti-cheat can tell the input came
+    /// from a program.
+    Windows,
+}
+
 /// Everything about keyboard and mouse output, saved with the settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KeyMouseSettings {
     /// Master switch; off until the user turns it on.
     pub enabled: bool,
+    pub send_via: SendVia,
     /// Key or mouse button that pauses and resumes the output.
     pub toggle_binding: Option<Binding>,
     pub profiles: Vec<GameProfile>,
@@ -168,7 +184,7 @@ pub struct KeyMouseSettings {
 
 impl Default for KeyMouseSettings {
     fn default() -> Self {
-        KeyMouseSettings { enabled: false, toggle_binding: None, profiles: Vec::new(), selected: 0 }
+        KeyMouseSettings { enabled: false, send_via: SendVia::Auto, toggle_binding: None, profiles: Vec::new(), selected: 0 }
     }
 }
 

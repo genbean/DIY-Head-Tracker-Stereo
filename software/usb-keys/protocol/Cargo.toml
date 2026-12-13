@@ -1,0 +1,8 @@
+[package]
+name = "usb-keys-protocol"
+version = "0.1.0"
+edition = "2021"
+description = "Messages between Stereo Head Tracker and its USB key device, and the device's logic"
+license = "MIT"
+
+[dependencies]

@@ -38,6 +38,8 @@ pub struct App {
     /// Game keys tab: what the next key pressed is for, and the program name being typed.
     learn: Option<keys_ui::Learn>,
     new_exe: String,
+    /// Result of the last "Install" of the USB key device's firmware.
+    flash_msg: Option<Result<String, String>>,
     devices: Vec<String>,
     shots: Option<ShotPlan>,
     /// Curves tab: axis being edited, negative side, point being dragged.
@@ -126,6 +128,7 @@ impl App {
             learning_key: false,
             learn: None,
             new_exe: String::new(),
+            flash_msg: None,
             devices: Vec::new(),
             shots,
             curve_axis: 3,

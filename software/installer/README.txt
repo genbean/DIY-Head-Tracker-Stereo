@@ -47,6 +47,20 @@ GAME OUTPUT
   that was already running. A game shown as "Unknown game (TrackIR ID ...)" isn't in either
   list; it may still work if it reads plain data.
 
+GAMES WITHOUT HEAD TRACKING (GAME KEYS TAB)
+- Head movements can press keys and move the mouse: lean with a head tilt (Q / E), crouch by
+  lowering your head (C), look around by turning. Each game gets its own settings, used
+  automatically whenever that game is the window in front. Nothing is sent to other programs.
+- Off until you tick "Send keys and mouse to games".
+- USB key device (recommended): an RP2040 board (Raspberry Pi Pico or Waveshare RP2040-Zero)
+  in any USB port. Windows sees it as an ordinary keyboard and mouse, so games get its key
+  presses exactly as a keyboard's. To set one up: hold its BOOT button while plugging it in,
+  then click Install on the Game keys tab. Without it, key presses go through Windows, which
+  marks them as coming from a program.
+- Anti-cheat: if the app finds anti-cheat for a game, it sends nothing to that game unless you
+  allow it for that game. Some games forbid any input other than your own in their rules;
+  check them before using this online.
+
 READING THE TRACKING TAB
 - Green dots: the points used for the pose (eye corners, nose, cheekbones, lower forehead).
   Red dots: points rejected in this frame. Mouth, jaw, eyebrows and eyelids are never used,

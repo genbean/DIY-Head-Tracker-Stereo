@@ -1,7 +1,8 @@
 # Builds the release, stages every file the program needs, and compiles the installer.
 #   powershell -ExecutionPolicy Bypass -File software\installer\build.ps1
 # Output: software\dist\StereoHeadTracker-Setup-<version>.exe and software\dist\StereoHeadTracker-<version>-portable.zip
-# Needs: Rust (MSVC), Visual Studio Build Tools (for the VC++ runtime files), Inno Setup 6.
+# Needs: Rust (MSVC) with the RP2040 target (rustup target add thumbv6m-none-eabi),
+#        Visual Studio Build Tools (for the VC++ runtime files), Inno Setup 6.
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -14,21 +15,26 @@ Write-Host "Stereo Head Tracker $version"
 # Keep the build machine's folders out of the binaries: library source paths (in panic messages)
 # are written relative to the user profile, and the exe records only the .pdb's file name.
 $private = "'--remap-path-prefix=$($env:USERPROFILE)=~','-Clink-arg=/PDBALTPATH:%_PDB%'"
-cargo build --release --bin StereoHeadTracker --bin TrackIR --bin make_boards --config "build.rustflags=[$private]"
+cargo build --release --bin StereoHeadTracker --bin TrackIR --bin make_boards --bin make_uf2 --config "build.rustflags=[$private]"
 if ($LASTEXITCODE -ne 0) { throw 'cargo build failed' }
 $rel = Join-Path $root 'target\release'
 # the DLLs games load, with the C runtime linked in (games may not have it)
 cargo build --release --manifest-path game-dlls\Cargo.toml --config "target.x86_64-pc-windows-msvc.rustflags=['-C','target-feature=+crt-static',$private]"
 if ($LASTEXITCODE -ne 0) { throw 'game DLL build failed' }
 $dlls = Join-Path $root 'game-dlls\target\release'
+# the USB key device's firmware, rebuilt so the shipped file always matches the source
+cargo build --release --manifest-path usb-keys\firmware\Cargo.toml --target thumbv6m-none-eabi
+if ($LASTEXITCODE -ne 0) { throw 'USB key device firmware build failed (rustup target add thumbv6m-none-eabi?)' }
 
 # 2. stage
 $dist = Join-Path $root 'dist'
 $stage = Join-Path $dist 'stage'
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
-New-Item -ItemType Directory -Force $stage, "$stage\models", "$stage\licenses" | Out-Null
+New-Item -ItemType Directory -Force $stage, "$stage\models", "$stage\licenses", "$stage\usb-keys" | Out-Null
 Copy-Item "$rel\StereoHeadTracker.exe", "$rel\DirectML.dll", "$rel\TrackIR.exe" $stage
 Copy-Item "$dlls\NPClient64.dll", "$dlls\freetrackclient64.dll" $stage
+& "$rel\make_uf2.exe" 'usb-keys\firmware\target\thumbv6m-none-eabi\release\usb-keys-firmware' "$stage\usb-keys\stereo-ht-keys.uf2"
+if ($LASTEXITCODE -ne 0) { throw 'make_uf2 failed' }
 
 # Visual C++ runtime, app-local
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'

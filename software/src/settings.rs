@@ -152,6 +152,9 @@ pub struct Settings {
     pub posview: crate::posview::PosViewSettings,
 
     pub board: BoardSpec,
+    /// The printed board as measured with a ruler: all the squares along the long side, then the
+    /// short side (mm). `board.square_mm` is worked out from these. 0 = not measured yet.
+    pub board_spans_mm: [f64; 2],
     /// Field of view and baseline assumed until the camera is calibrated.
     pub nominal_hfov_deg: f64,
     pub nominal_baseline_mm: f64,
@@ -193,6 +196,7 @@ impl Default for Settings {
             keymouse: Default::default(),
             posview: Default::default(),
             board: BoardSpec::default(),
+            board_spans_mm: [0.0; 2],
             nominal_hfov_deg: 70.0,
             nominal_baseline_mm: 64.0,
             update_check: true,

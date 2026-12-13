@@ -30,6 +30,25 @@ impl Default for BoardSpec {
     }
 }
 
+/// A length in inches as typed from a ruler: "9.4375", "9 7/16", "9-7/16", "7/16", with or
+/// without a trailing `in` or `"`.
+pub fn parse_inches(s: &str) -> Option<f64> {
+    let s = s.trim().trim_end_matches(['"', '″']).trim_end_matches("in").trim();
+    let frac = |f: &str| -> Option<f64> {
+        let (a, b) = f.split_once('/')?;
+        let (a, b): (f64, f64) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+        (b > 0.0).then(|| a / b)
+    };
+    if let Ok(v) = s.parse::<f64>() {
+        return Some(v);
+    }
+    if let Some(v) = frac(s) {
+        return Some(v);
+    }
+    let (whole, f) = s.split_once([' ', '-'])?;
+    Some(whole.trim().parse::<f64>().ok()? + frac(f)?)
+}
+
 impl BoardSpec {
     pub fn corner_count(&self) -> usize {
         self.cols * self.rows
@@ -66,6 +85,28 @@ impl BoardSpec {
         } else {
             255.0
         }
+    }
+
+    /// Squares along the long side and the short side of the printed board.
+    pub fn squares_across(&self) -> (usize, usize) {
+        (self.cols + 1, self.rows + 1)
+    }
+
+    /// Square size from the two sides measured across all their squares (mm), weighting each by
+    /// its length: a ruler's reading error counts once per side, not once per square.
+    /// A side given as 0 (not measured) is left out.
+    pub fn square_from_spans(&self, long_mm: f64, short_mm: f64) -> Option<f64> {
+        let (nl, ns) = self.squares_across();
+        let (mut len, mut n) = (0.0, 0usize);
+        if long_mm > 0.0 {
+            len += long_mm;
+            n += nl;
+        }
+        if short_mm > 0.0 {
+            len += short_mm;
+            n += ns;
+        }
+        (n > 0).then(|| len / n as f64)
     }
 
     /// Size of the squared area (mm).

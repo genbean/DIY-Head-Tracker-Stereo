@@ -301,33 +301,57 @@ fn step1(app: &mut App, ui: &mut egui::Ui) {
             }
         });
         ui.add_space(4.0);
-        let across = app.settings.board.cols + 1;
+        let board = app.settings.board;
+        let (nl, ns) = board.squares_across();
+        let spans = &mut app.settings.board_spans_mm;
+        if spans.iter().all(|&v| v <= 0.0) {
+            // not measured yet: show what the current square size means
+            *spans = [board.square_mm * nl as f64, board.square_mm * ns as f64];
+        }
+        let mut changed = false;
         form(ui, "board", SIDE_LABEL_W, |ui| {
-            row(ui, "Measured square size", |ui| {
-                ui.add(egui::DragValue::new(&mut app.settings.board.square_mm).range(5.0..=100.0).speed(0.01).suffix(" mm").max_decimals(2));
-            });
-            row(ui, &format!("or {across} squares across"), |ui| {
-                let sq = &mut app.settings.board.square_mm;
-                let mut mm = *sq * across as f64;
-                let mut inch = mm / 25.4;
-                let a = ui.add(egui::DragValue::new(&mut mm).range(50.0..=1000.0).speed(0.1).suffix(" mm").max_decimals(1));
-                ui.label("=");
-                let b = ui.add(egui::DragValue::new(&mut inch).range(2.0..=40.0).speed(0.01).suffix(" in").max_decimals(4));
-                if a.changed() {
-                    *sq = mm / across as f64;
-                } else if b.changed() {
-                    *sq = inch * 25.4 / across as f64;
-                }
-            });
+            for (k, (side, n)) in [("Long side", nl), ("Short side", ns)].into_iter().enumerate() {
+                row(ui, &format!("{side}, all {n} squares"), |ui| {
+                    let mut mm = spans[k];
+                    let mut inch = mm / 25.4;
+                    let a = ui.add(egui::DragValue::new(&mut mm).range(20.0..=1500.0).speed(0.1).suffix(" mm").max_decimals(1));
+                    ui.label("=");
+                    let b = ui.add(
+                        egui::DragValue::new(&mut inch)
+                            .range(1.0..=60.0)
+                            .speed(0.01)
+                            .suffix(" in")
+                            .max_decimals(4)
+                            .custom_parser(stereo_headtracker::calib::board::parse_inches),
+                    )
+                    .on_hover_text("Type decimals or ruler fractions: 9.4375, 9 7/16 or 9-7/16");
+                    if a.changed() {
+                        spans[k] = mm;
+                        changed = true;
+                    } else if b.changed() {
+                        spans[k] = inch * 25.4;
+                        changed = true;
+                    }
+                });
+            }
+            row(ui, "Square size", |ui| ui.label(RichText::new(format!("{:.2} mm", board.square_mm)).weak()));
         });
+        if changed {
+            if let Some(sq) = board.square_from_spans(spans[0], spans[1]) {
+                app.settings.board.square_mm = sq.clamp(5.0, 100.0);
+            }
+        }
         hint(
             ui,
             &format!(
-                "Measure the {across} squares along the long side with a ruler, in mm or inches. True to size it's {:.0} mm ({:.2} in). \
-                 If your printer shrank it, enter what you measured: the calibration is then just as accurate. \
-                 It only affects distances (how far you move), not angles.",
-                across as f64 * 25.0,
-                across as f64 * 25.0 / 25.4
+                "With a ruler, measure from the outside edge of the first square to the outside edge of the last, along each side. \
+                 True to size that's {:.0} mm ({:.2} in) and {:.0} mm ({:.2} in). If your printer shrank the page, enter what you \
+                 measured: the calibration is just as accurate. The app works out the square size from both sides. It only affects \
+                 distances (how far you move), not angles.",
+                nl as f64 * 25.0,
+                nl as f64 * 25.0 / 25.4,
+                ns as f64 * 25.0,
+                ns as f64 * 25.0 / 25.4
             ),
         );
     }

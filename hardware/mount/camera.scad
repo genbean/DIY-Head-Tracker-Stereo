@@ -17,15 +17,20 @@
 //   case      : the camera pod. Its tilt axis runs through its middle, so the camera's weight puts no
 //               torque on the tilt lock. It sits between the cheeks' round holes: on its left, the tilt
 //               knob screws into a nut in its wall; on its right, the pivot pin goes into a socket in its wall.
-//               Four IR LEDs sit in a raised bezel on its front, between the lens guards. Prints face up,
-//               open back on the bed, with supports (the bay under the front wall, the guards' lips).
+//               Four IR LEDs sit in a raised bezel on its front, between the lens guards. It is open at the
+//               back and the bottom; the lid closes both. Prints face up, open back on the bed, with
+//               supports (the bay under the front wall, the guards' lips).
 //   pin       : the right pivot: a round pin glued into the pod, turning in the cheek's round hole. It is a
 //               separate part because the pod could not get a moulded stub into a closed hole in a one-piece
 //               yoke. Prints head down.
-//   cover     : back plate, four M2 x 8 countersunk screws. Its joint with the case is square-edged. Three pressers on its inside push the board
-//               forward, by its part-free ends and a clear square at its bottom middle, so the bezels bear on the guards' lips and the board needs no mounting holes (set `holes` if yours has
-//               them and you want standoffs as well). The USB cable snaps into a groove in its bottom edge,
-//               right of the kickstand lugs, so it drapes clear of them. Outer face down.
+//   cover     : the lid: an L of the back plate and the bay's floor. The floor slides in from the back on a
+//               dovetail along each side, in grooves in the side walls, until the plate seats on the case;
+//               four M2 x 8 countersunk screws then hold the plate. Three pressers on its inside push the
+//               board forward, by its part-free ends and a clear square at its bottom middle, so the bezels
+//               bear on the guards' lips and the board needs no mounting holes (set `holes` if yours has
+//               them and you want standoffs as well). The USB cable snaps into a groove in the plate's
+//               bottom edge, right of the kickstand lugs, so it drapes clear of them. Prints with the plate's
+//               outer face down.
 //
 // USB: the cable comes in through the cover's groove and runs along the pod's floor behind the camera
 // board; its jacket stops there and its four wires pass under the camera board's bottom edge (wire_gap) to
@@ -39,7 +44,7 @@
 // the bezels pass through bores in the front wall and stand bezel_proud ahead of it, inside printed guard
 // rings. A tapered lip on each guard laps the bezel's front face outside the glass and stops the board going
 // forward; the cover's pressers push it there. To assemble, slide the board in from the back until the bezels
-// stop on the lips, then fit the cover.
+// stop on the lips, then slide the lid in under it and screw its plate on.
 //
 // IR LEDs: 4 x 5 mm 850 nm (Vishay TSHG6400) through holes in the front wall, their flanges against the
 // wall, soldered to the IR LED and power board (hardware/led-board) right behind them. A raised bezel on the
@@ -169,14 +174,21 @@ flat_t     = 1.0;
 
 /* ---- pod (camera case) ---- */
 edge_r  = 1.5;       // radius on every outside edge
-wall    = 2.0;       // front, top and bottom walls
+wall    = 2.0;       // front wall
+tb_wall = 3.0;       // top wall, and the lid's floor
 side_t  = 11;        // side walls: the left one holds the tilt nut, both take a cover screw beside it
-cover_t = 2.0;
+cover_t = 2.0;       // the lid's back plate
 boss_d  = 5.4;       // board standoffs (only with `holes`)
 pilot_d = 1.6;       // M2 cuts its own thread in a 1.6 mm pilot
 pilot_depth = 9;     // takes M2 x 6 pan head or M2 x 8 countersunk through the 1.6 mm board
-tongue_d = 1.5;      // cover's locating rim, into the case opening
-fit     = 0.2;       // locating clearance per side
+// the lid's floor slides in from the back on a dovetail along each side, in a groove in the side wall's
+// inside: its top flush with the floor's, its bottom sloping down toward the tip so the floor can't drop
+// out and the side walls can't spread
+dv_d    = 2.0;       // how far each dovetail reaches into its side wall
+dv_root = 1.5;       // its thickness at the wall's face
+dv_tip  = 2.0;       // and at its tip
+dv_fit  = 0.15;      // sliding clearance per face
+lid_gap = 0.3;       // the floor's front edge stops this far short of the front wall: the back plate seats first
 presser_w = 3;       // cover pressers: on the board's back at its two ends, inside press_zone
 presser_in = 2;      // presser centre, in from each board end
 presser_gap = 0.45;  // the pressers stop this far short of the board's back (0.4 shorter than first printed,
@@ -266,13 +278,13 @@ cav_w     = board_w + 2 * board_gap;
 cav_up    = max(board_h / 2 + board_gap, bezel_d / 2 + 0.3);     // bay above the axis: the bezels pass through it
 cav_h     = wire_gap + board_gap + board_h / 2 + cav_up;
 case_hw   = cav_w / 2 + side_t;
-cz_f      = wall;                               // case frame: pod bottom at z = 0, bay floor
+cz_f      = tb_wall;                            // case frame: pod bottom at z = 0, the lid's floor top
 cz_bb     = cz_f + wire_gap + board_gap;         // board's bottom edge
 cz_o      = cz_bb + board_h / 2;                 // optical axis
 y_lens    = y_bz;                                // lens fronts (case frame), outside the pod
 bore_r    = bezel_d / 2 + bore_fit;              // bezel bore through the front wall and the guard
 guard_r   = bore_r + guard_t;
-cz_top    = cz_f + cav_h + wall;
+cz_top    = cz_f + cav_h + tb_wall;
 pv        = [(y_front + y_back) / 2, cz_top / 2];   // case frame: the tilt axis, at the pod's centre
 LENS_X    = [-baseline / 2, baseline / 2];
 tilt_axis = [-setback - (y_front - pv[0]), tilt_z];  // world (y, z)
@@ -365,7 +377,9 @@ assert(pads_z - 0.8 > nub_h + 0.3, "the cover's middle presser lands on the came
 assert(cable_x - cable_d / 2 > nub_w / 2 + 1, "USB cable groove under the cover's middle presser");
 assert(min(usb_wires_x[0], -flat_x[1]) >= nub_w / 2 + 0.5, "the cover's middle presser pinches the wires round the camera board's bottom edge");
 assert(x_nut_t + hn_t < -board_w / 2 - 0.3, "tilt knob reaches the board");
-assert(cz_top >= nut_pd + 2 * 1.5, "pod too low for the tilt nut: raise wall");
+assert(cz_top >= nut_pd + 2 * 1.5, "pod too low for the tilt nut: raise tb_wall");
+assert(cz_f - dv_tip - dv_fit >= 0.8, "the side walls' ledges under the lid's dovetails are too thin");
+assert(dv_tip > dv_root && cav_w / 2 + dv_d + dv_fit + 1 < cov_sx - pilot_d / 2, "the dovetail grooves run into the cover screws");
 assert(cov_sx - pilot_d / 2 > -x_nut_t + 1.5, "left cover screws run into the tilt nut pocket");
 assert(cov_sz - pilot_d / 2 > pv[1] + bore_d / 2 + 1, "top cover screws run into the knob's bore or the pin's socket");
 assert(cov_sz_lo + pilot_d / 2 < pv[1] - bore_d / 2 - 1, "bottom cover screws run into the knob's bore or the pin's socket");
@@ -561,6 +575,16 @@ module guard_bore() {   // the bezel's bore up to its front face, then the lip's
     cylinder(d1 = lip_d, d2 = lip_d + 2 * (t + 1) * tan(lip_taper), h = t + 1, $fn = 96);
 }
 module ledbz2d() offset(r = ledbz_r) offset(delta = -ledbz_r) square([baseline, ledbz_h], center = true);
+// the lid's dovetail on its right edge, seen from the back (x, z), and its groove in the case (grown by c);
+// the left one is its mirror. Its top is flush with the floor's; its bottom slopes down toward the tip.
+module dovetail2d(c = 0) {
+  e = cav_w / 2;
+  polygon([[e - dv_fit - 0.01, cz_f + c], [e + dv_d + c, cz_f + c], [e + dv_d + c, cz_f - dv_tip - c],
+           [e, cz_f - dv_root - c], [e - dv_fit - 0.01 - c, cz_f - dv_root - c]]);
+}
+// along y from y0 to y1, both sides
+module dovetails(y0, y1, c = 0) for (m = [0, 1]) mirror([m, 0, 0])
+  translate([0, y1, 0]) rotate([90, 0, 0]) linear_extrude(y1 - y0) dovetail2d(c);
 module case_body() difference() {
   union() {
     difference() {
@@ -573,8 +597,9 @@ module case_body() difference() {
         for (x = LENS_X) translate([x, y_front, cz_o]) rotate([-90, 0, 0]) guard();
         translate([0, y_front - 0.01, cz_o]) rotate([-90, 0, 0]) linear_extrude(y_ledbz - y_front + 0.01) ledbz2d();
       }
-      // camera bay, open at the back
-      translate([-cav_w / 2, y_cov_in - 1, cz_f]) cube([cav_w, y_fin - y_cov_in + 1, cav_h]);
+      // camera bay, open at the back and the bottom (the lid's floor closes it), and the floor's dovetail grooves
+      translate([-cav_w / 2, y_cov_in - 1, -1]) cube([cav_w, y_fin - y_cov_in + 1, cz_f + cav_h + 1]);
+      dovetails(y_cov_in - 1, y_fin, dv_fit);
       // the bezels' bores through the front wall and the guards, with the lips
       for (x = LENS_X) translate([x, y_front, cz_o]) rotate([-90, 0, 0]) guard_bore();
       // IR LEDs, pushed through from inside, and the green power light between them
@@ -584,7 +609,7 @@ module case_body() difference() {
         translate([0, 0, y_ledbz - y_fin + 1 - ind_csk]) cylinder(d1 = ind_hole, d2 = ind_hole + 2 * ind_csk + 0.02, h = ind_csk + 0.01, $fn = 32);
       }
       // power button: the plunger's hole through the top wall, and the pocket under it for its flange
-      translate([btn_x, sw_y, cav_top - 1]) cylinder(d = btn_hole, h = wall + 2, $fn = 32);
+      translate([btn_x, sw_y, cav_top - 1]) cylinder(d = btn_hole, h = tb_wall + 2, $fn = 32);
       translate([btn_x - plunger_flange[0] / 2 - 0.3, pf_y[0] - 0.3, cav_top - 0.01])
         cube([plunger_flange[0] + 0.6, pf_y[1] - pf_y[0] + 0.6, pocket_top - cav_top + 0.01]);
       // cover screw pilots
@@ -608,18 +633,18 @@ module case_body() difference() {
   yz(-case_hw - 1, -cav_w / 2 + 0.01) translate(pv) circle(d = bore_d);
 }
 
-/* ---------- cover ---------- */
+/* ---------- cover: the lid, an L of the back plate and the bay's floor ---------- */
+// The floor slides in from the back on its two dovetails until the back plate seats on the case; four
+// screws then hold the plate. Prints with the plate's outer face down and the floor standing up from it.
 module cover() difference() {
   union() {
     intersection() {   // rounded edges, but square where it meets the case
       rprism(-case_hw, case_hw, [[y_back, 0], [y_cov_in + 2 * edge_r, 0], [y_cov_in + 2 * edge_r, cz_top], [y_back, cz_top]]);
       translate([-case_hw - 1, y_back - 1, -1]) cube([2 * case_hw + 2, y_cov_in - y_back + 1, cz_top + 2]);
     }
-    // locating rim just inside the bay opening
-    translate([0, y_cov_in - 0.01, cz_f + cav_h / 2]) rotate([-90, 0, 0]) linear_extrude(tongue_d + 0.01) difference() {
-      square([cav_w - 2 * fit, cav_h - 2 * fit], center = true);
-      square([cav_w - 2 * fit - 2.4, cav_h - 2 * fit - 2.4], center = true);
-    }
+    // the floor and its dovetails, from the plate to just short of the front wall
+    translate([-cav_w / 2 + dv_fit, y_cov_in - 0.01, 0]) cube([cav_w - 2 * dv_fit, y_fin - lid_gap - y_cov_in + 0.01, cz_f]);
+    dovetails(y_cov_in - 0.01, y_fin - lid_gap);
     // pressers: push the board forward by its part-free ends and the clear square at its bottom middle, so
     // the bezels bear on the guards' lips
     for (x = PRESS_X) translate([x - presser_w / 2, y_cov_in - 0.01, cz_bb + 1]) cube([presser_w, y_board_b - presser_gap - y_cov_in + 0.01, board_h - 2]);
@@ -631,9 +656,10 @@ module cover() difference() {
     translate([0, 0, 1 - 0.01]) cylinder(d1 = 4.4, d2 = 2.4, h = 1.0, $fn = 32);
     cylinder(d = 4.4, h = 1, $fn = 32);
   }
-  // USB cable clamp groove: round hole for the cable, a narrower throat from the bottom edge to push it in
-  translate([cable_x, y_back - 1, cz_f + cable_d / 2]) rotate([-90, 0, 0]) cylinder(d = cable_d, h = cover_t + tongue_d + 2, $fn = 32);
-  translate([cable_x - (cable_d - 0.8) / 2, y_back - 1, -1]) cube([cable_d - 0.8, cover_t + tongue_d + 2, cz_f + cable_d / 2 + 1]);
+  // USB cable clamp groove through the back plate: a round hole just above the floor, and a narrower throat
+  // up from the plate's bottom edge to push the cable in (snap it in before sliding the lid home)
+  translate([cable_x, y_back - 1, cz_f + cable_d / 2]) rotate([-90, 0, 0]) cylinder(d = cable_d, h = cover_t + 1.01, $fn = 32);
+  translate([cable_x - (cable_d - 0.8) / 2, y_back - 1, -1]) cube([cable_d - 0.8, cover_t + 1.01, cz_f + cable_d / 2 + 1]);
 }
 
 /* ---------- power button plunger (case frame, at rest on the switch) ---------- */

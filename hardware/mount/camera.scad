@@ -24,15 +24,16 @@
 //               separate part because the pod could not get a moulded stub into a closed hole in a one-piece
 //               yoke. Prints head down.
 //   cover     : the lid: an L of the back plate and the bay's floor. The floor slides in from the back on a
-//               dovetail along each side, in grooves in the side walls, until the plate seats on the case;
+//               rectangular tongue along each side, in slots in the side walls; a third tongue on its front
+//               edge enters a slot in the front wall as the plate seats on the case;
 //               four M2 x 8 countersunk screws then hold the plate. Three pressers on its inside push the
 //               board forward, by its part-free ends and a clear square at its bottom middle, so the bezels
 //               bear on the guards' lips and the board needs no mounting holes (set `holes` if yours has
-//               them and you want standoffs as well). The USB cable snaps into a groove in the plate's
-//               bottom edge, right of the kickstand lugs, so it drapes clear of them. Prints with the plate's
+//               them and you want standoffs as well). The USB cable passes through a round hole in the plate,
+//               just above the floor and right of the kickstand lugs, so it drapes clear of them. Prints with the plate's
 //               outer face down.
 //
-// USB: the cable comes in through the cover's groove and runs along the pod's floor behind the camera
+// USB: the cable comes in through the round hole in the cover and runs along the pod's floor behind the camera
 // board; its jacket stops there and its four wires pass under the camera board's bottom edge (wire_gap) to
 // the LED board's "USB IN" pads. A short 4-wire flat cable goes back the same way, at the other side, from
 // the LED board's "TO CAMERA" pads to the four through-holes behind the camera's USB-C socket (5V, D-, D+,
@@ -66,7 +67,7 @@
 // the 80 x 16.5 mm board outline is from the listing, and the bezel's length (bezel_len) is an estimate.
 // Measure yours and change the numbers under "camera board" before printing.
 //
-// Parts: part = "frame" | "yoke" | "case" | "cover" | "pin" | "kickstand" | "knob_tilt" | "knob_kick" | "plunger"
+// Parts: part = "frame" | "yoke" | "case" | "case_usb" (test case) | "cover" | "pin" | "kickstand" | "knob_tilt" | "knob_kick" | "plunger"
 //               | "nut" | "assembly" | "exploded"
 //   openscad -D 'part="frame"' -o frame.stl camera.scad      (build.sh exports them all)
 // Test entry points: part = "checks" (echoes CHECK lines) and "interference" (renders an overlap that
@@ -124,8 +125,11 @@ usb_x      = 0;      // socket and pads, centre along the board
 sock_h     = 3.2;    // socket height above the board's front face (ghost only)
 pads_z     = board_h - 4.5;   // pad row above the board's bottom edge (ghost only): the socket and its
                      // through-holes are at the top edge, which leaves the bottom middle clear for a presser
-cable_d    = 4.0;    // cable outside diameter; the groove's throat is 0.8 narrower so it snaps in
-cable_x    = 16;     // groove in the cover's bottom edge: right of the kickstand lugs, so the cable drapes clear
+cable_d    = 4.0;    // cable outside diameter
+cable_hole = cable_d + 0.2;   // its round hole through the cover's back plate, just above the floor
+cable_x    = 16;     // that hole: right of the kickstand lugs, so the cable drapes clear
+usb_plug   = [13.5, 8.0];     // test case only (part = "case_usb"): a hole in the top wall over the camera's
+                     // USB-C socket for a plug's moulded body (x, y), so a plain cable plugs in from above
 
 /* ---- IR LEDs: 5 mm (T-1 3/4), 850 nm, Vishay TSHG6400, through the front wall between the lenses ---- */
 led_x      = [-17, -7, 7, 17];   // LED centres along the pod
@@ -147,6 +151,8 @@ ledb_parts = 1.5;    // its back-side parts and trimmed leads, behind the board
 peg_x      = [12, -12];   // board.py PEG_X, mirrored (scad x = -KiCad X)
 peg_d      = 2.0;    // into the board's 2.3 mm holes
 peg_len    = led_flange_t + ledb_t + 0.5;
+sot89_q    = [18.5, -4.3, 270, -18.5, 4.25, 90];   // board.py PLACE Q1, Q3 (KiCad X, Y, rotation): the ghosts
+                     // of the SOT-89 pass transistors, which KiCad doesn't mesh
 ind_x      = 0;      // green power light (board.py IND_X): a 3 mm LED through the front wall
 ind_hole   = 3.1;
 ind_flange = 3.8;
@@ -181,14 +187,15 @@ cover_t = 2.0;       // the lid's back plate
 boss_d  = 5.4;       // board standoffs (only with `holes`)
 pilot_d = 1.6;       // M2 cuts its own thread in a 1.6 mm pilot
 pilot_depth = 9;     // takes M2 x 6 pan head or M2 x 8 countersunk through the 1.6 mm board
-// the lid's floor slides in from the back on a dovetail along each side, in a groove in the side wall's
-// inside: its top flush with the floor's, its bottom sloping down toward the tip so the floor can't drop
-// out and the side walls can't spread
-dv_d    = 2.0;       // how far each dovetail reaches into its side wall
-dv_root = 1.5;       // its thickness at the wall's face
-dv_tip  = 2.0;       // and at its tip
-dv_fit  = 0.15;      // sliding clearance per face
-lid_gap = 0.3;       // the floor's front edge stops this far short of the front wall: the back plate seats first
+// the lid's floor slides in from the back with a rectangular tongue along each side, in a slot in the side
+// wall's inside, and a third along its front edge that enters a slot in the front wall as it seats, so the
+// floor is held on three sides and pressing on it doesn't bend it. The tongues' tops are flush with the floor's.
+slot_t  = 1.5;       // tongue thickness
+slot_d  = 2.0;       // how far the side tongues reach into the side walls
+front_d = 1.0;       // and the front tongue into the 2 mm front wall
+slot_fit = 0.15;     // sliding clearance per face
+lid_gap = 0.3;       // the floor stops this far short of the front wall (and its tongue short of its slot's end):
+                     // the back plate seats first
 presser_w = 3;       // cover pressers: on the board's back at its two ends, inside press_zone
 presser_in = 2;      // presser centre, in from each board end
 presser_gap = 0.45;  // the pressers stop this far short of the board's back (0.4 shorter than first printed,
@@ -344,7 +351,7 @@ function fov_margin(tilt) = let(l = lens_pt(tilt)) (tilt - vfov / 2) - atan2(bar
 // the pod's lowest point (its bottom corners, and the guards' bottoms in front of it) above the bridge
 function swing_clear(tilt) = min([for (c = [[y_back, 0], [y_front, 0], [y_guard, cz_o - guard_r],
   [y_front, cz_o - guard_r]]) cam_pt(c, tilt)[1]]) - yb_top;
-// where the USB cable leaves the cover's groove (world), and how far behind a monitor's back it hangs
+// where the USB cable leaves the cover (world), and how far behind a monitor's back it hangs
 function cable_exit(tilt) = cam_pt([y_back, cz_f + cable_d / 2], tilt);
 
 // The monitor's back: a plane through its top-back edge [-T, 0], getting thicker by bs (deg) going down.
@@ -368,18 +375,21 @@ function r2(v) = round(v * 100) / 100;
 assert(swing_clear(tilt_range[0]) >= 1 && swing_clear(tilt_range[1]) >= 1, "pod hits the bridge");
 assert(yb_top >= bar_t + 4, "bridge too thin: raise tilt_z");
 assert(cable_x - cable_d / 2 > KB3[1] + 2, "USB cable drapes onto the kickstand lugs");
-assert(cable_x + cable_d / 2 < PRESS_X[1] - presser_w / 2 - 1, "USB cable groove under a cover presser");
+assert(cable_x + cable_d / 2 < PRESS_X[1] - presser_w / 2 - 1, "USB cable hole under a cover presser");
 assert(barrel_d < bezel_d && glass_d < lip_d && lip_d < bezel_d - 1.5, "the lip must clear the glass and still bear on the bezel's face");
 assert(lip_d / 2 >= glass_d / 2 + lip_land * tan(diag_half) && lip_taper >= diag_half, "the guard's lip cuts into the lenses' view");
 assert(cz_o - bezel_d / 2 > cz_f + 0.3, "bezels don't pass over the bay's floor");
 assert(press_zone >= presser_in + presser_w / 2 + 0.3 && presser_in - presser_w / 2 >= 0, "cover pressers miss the board's part-free ends");
 assert(pads_z - 0.8 > nub_h + 0.3, "the cover's middle presser lands on the camera's solder joints");
-assert(cable_x - cable_d / 2 > nub_w / 2 + 1, "USB cable groove under the cover's middle presser");
+assert(cable_x - cable_d / 2 > nub_w / 2 + 1, "USB cable hole under the cover's middle presser");
 assert(min(usb_wires_x[0], -flat_x[1]) >= nub_w / 2 + 0.5, "the cover's middle presser pinches the wires round the camera board's bottom edge");
 assert(x_nut_t + hn_t < -board_w / 2 - 0.3, "tilt knob reaches the board");
 assert(cz_top >= nut_pd + 2 * 1.5, "pod too low for the tilt nut: raise tb_wall");
-assert(cz_f - dv_tip - dv_fit >= 0.8, "the side walls' ledges under the lid's dovetails are too thin");
-assert(dv_tip > dv_root && cav_w / 2 + dv_d + dv_fit + 1 < cov_sx - pilot_d / 2, "the dovetail grooves run into the cover screws");
+assert(cz_f - slot_t - slot_fit >= 1.2, "the walls' ledges under the lid's tongues are too thin");
+assert(cav_w / 2 + slot_d + slot_fit + 1 < cov_sx - pilot_d / 2, "the side slots run into the cover screws");
+assert(wall - front_d - slot_fit >= 0.8, "the front wall is too thin behind its slot");
+assert(y_board_f + sock_h / 2 + usb_plug[1] / 2 + 1 < sw_y - btn_hole / 2 && y_board_f + sock_h / 2 - usb_plug[1] / 2 > y_cov_in + 1,
+       "the test case's USB plug hole runs into the plunger's hole or the case's back");
 assert(cov_sx - pilot_d / 2 > -x_nut_t + 1.5, "left cover screws run into the tilt nut pocket");
 assert(cov_sz - pilot_d / 2 > pv[1] + bore_d / 2 + 1, "top cover screws run into the knob's bore or the pin's socket");
 assert(cov_sz_lo + pilot_d / 2 < pv[1] - bore_d / 2 - 1, "bottom cover screws run into the knob's bore or the pin's socket");
@@ -575,16 +585,14 @@ module guard_bore() {   // the bezel's bore up to its front face, then the lip's
     cylinder(d1 = lip_d, d2 = lip_d + 2 * (t + 1) * tan(lip_taper), h = t + 1, $fn = 96);
 }
 module ledbz2d() offset(r = ledbz_r) offset(delta = -ledbz_r) square([baseline, ledbz_h], center = true);
-// the lid's dovetail on its right edge, seen from the back (x, z), and its groove in the case (grown by c);
-// the left one is its mirror. Its top is flush with the floor's; its bottom slopes down toward the tip.
-module dovetail2d(c = 0) {
-  e = cav_w / 2;
-  polygon([[e - dv_fit - 0.01, cz_f + c], [e + dv_d + c, cz_f + c], [e + dv_d + c, cz_f - dv_tip - c],
-           [e, cz_f - dv_root - c], [e - dv_fit - 0.01 - c, cz_f - dv_root - c]]);
+// the lid's floor tongues, and (grown by c) the case's slots for them: one along each side, from y0 to y1,
+// and one along the front edge, reaching to y1 + front_d. Their tops are flush with the floor's.
+module tongues(y0, y1, c = 0) {
+  e = cav_w / 2 - slot_fit;   // the floor's side edges
+  for (m = [0, 1]) mirror([m, 0, 0])
+    translate([e - 0.01 - c, y0, cz_f - slot_t - c]) cube([slot_d + slot_fit + 0.01 + 2 * c, y1 - y0, slot_t + 2 * c]);
+  translate([-e - c, y1 - 0.01, cz_f - slot_t - c]) cube([2 * e + 2 * c, front_d + 0.01 + c, slot_t + 2 * c]);
 }
-// along y from y0 to y1, both sides
-module dovetails(y0, y1, c = 0) for (m = [0, 1]) mirror([m, 0, 0])
-  translate([0, y1, 0]) rotate([90, 0, 0]) linear_extrude(y1 - y0) dovetail2d(c);
 module case_body() difference() {
   union() {
     difference() {
@@ -597,9 +605,9 @@ module case_body() difference() {
         for (x = LENS_X) translate([x, y_front, cz_o]) rotate([-90, 0, 0]) guard();
         translate([0, y_front - 0.01, cz_o]) rotate([-90, 0, 0]) linear_extrude(y_ledbz - y_front + 0.01) ledbz2d();
       }
-      // camera bay, open at the back and the bottom (the lid's floor closes it), and the floor's dovetail grooves
+      // camera bay, open at the back and the bottom (the lid's floor closes it), and the slots for the floor's tongues
       translate([-cav_w / 2, y_cov_in - 1, -1]) cube([cav_w, y_fin - y_cov_in + 1, cz_f + cav_h + 1]);
-      dovetails(y_cov_in - 1, y_fin, dv_fit);
+      tongues(y_cov_in - 1, y_fin, slot_fit);
       // the bezels' bores through the front wall and the guards, with the lips
       for (x = LENS_X) translate([x, y_front, cz_o]) rotate([-90, 0, 0]) guard_bore();
       // IR LEDs, pushed through from inside, and the green power light between them
@@ -633,18 +641,27 @@ module case_body() difference() {
   yz(-case_hw - 1, -cav_w / 2 + 0.01) translate(pv) circle(d = bore_d);
 }
 
+/* ---------- test case: for trying the camera before the LED board exists ---------- */
+// The case with a hole through its top wall over the camera's USB-C socket (on the board's front face, at its
+// top edge, facing up), big enough for a plug's moulded body to pass down through the wall into the socket.
+module case_usb() difference() {
+  case_body();
+  translate([usb_x - usb_plug[0] / 2, y_board_f + sock_h / 2 - usb_plug[1] / 2, cav_top - 1]) cube([usb_plug[0], usb_plug[1], tb_wall + 2]);
+}
+
 /* ---------- cover: the lid, an L of the back plate and the bay's floor ---------- */
-// The floor slides in from the back on its two dovetails until the back plate seats on the case; four
-// screws then hold the plate. Prints with the plate's outer face down and the floor standing up from it.
+// The floor slides in from the back on its two side tongues until its front tongue enters the front wall's
+// slot and the back plate seats on the case; four screws then hold the plate. Prints with the plate's outer face down and the floor standing up from it.
 module cover() difference() {
   union() {
     intersection() {   // rounded edges, but square where it meets the case
       rprism(-case_hw, case_hw, [[y_back, 0], [y_cov_in + 2 * edge_r, 0], [y_cov_in + 2 * edge_r, cz_top], [y_back, cz_top]]);
       translate([-case_hw - 1, y_back - 1, -1]) cube([2 * case_hw + 2, y_cov_in - y_back + 1, cz_top + 2]);
     }
-    // the floor and its dovetails, from the plate to just short of the front wall
-    translate([-cav_w / 2 + dv_fit, y_cov_in - 0.01, 0]) cube([cav_w - 2 * dv_fit, y_fin - lid_gap - y_cov_in + 0.01, cz_f]);
-    dovetails(y_cov_in - 0.01, y_fin - lid_gap);
+    // the floor, from the plate to just short of the front wall, and its tongues: one along each side, one
+    // along the front edge
+    translate([-cav_w / 2 + slot_fit, y_cov_in - 0.01, 0]) cube([cav_w - 2 * slot_fit, y_fin - lid_gap - y_cov_in + 0.01, cz_f]);
+    tongues(y_cov_in - 0.01, y_fin - lid_gap);
     // pressers: push the board forward by its part-free ends and the clear square at its bottom middle, so
     // the bezels bear on the guards' lips
     for (x = PRESS_X) translate([x - presser_w / 2, y_cov_in - 0.01, cz_bb + 1]) cube([presser_w, y_board_b - presser_gap - y_cov_in + 0.01, board_h - 2]);
@@ -656,10 +673,9 @@ module cover() difference() {
     translate([0, 0, 1 - 0.01]) cylinder(d1 = 4.4, d2 = 2.4, h = 1.0, $fn = 32);
     cylinder(d = 4.4, h = 1, $fn = 32);
   }
-  // USB cable clamp groove through the back plate: a round hole just above the floor, and a narrower throat
-  // up from the plate's bottom edge to push the cable in (snap it in before sliding the lid home)
-  translate([cable_x, y_back - 1, cz_f + cable_d / 2]) rotate([-90, 0, 0]) cylinder(d = cable_d, h = cover_t + 1.01, $fn = 32);
-  translate([cable_x - (cable_d - 0.8) / 2, y_back - 1, -1]) cube([cable_d - 0.8, cover_t + 1.01, cz_f + cable_d / 2 + 1]);
+  // the USB cable's round hole through the back plate, just above the floor: thread the bare-wire end
+  // through it before soldering
+  translate([cable_x, y_back - 1, cz_f + cable_hole / 2]) rotate([-90, 0, 0]) cylinder(d = cable_hole, h = cover_t + 1.01, $fn = 32);
 }
 
 /* ---------- power button plunger (case frame, at rest on the switch) ---------- */
@@ -743,7 +759,7 @@ module ledb_ghost() {
   }
 }
 // the soldered USB cable (case frame; assembly views only): its jacket ends on the floor behind the camera
-// board, where its wires turn under the board to the LED board; out through the cover's groove, back over
+// board, where its wires turn under the board to the LED board; out through the cover.s hole, back over
 // the frame's pad and down behind the monitor
 module cable_ghost(len = 45) color("Black") {
   r = cable_d / 2 - 0.05; yc = y_board_b - 1.5 - cable_d / 2; zf = cz_f + cable_d / 2;
@@ -776,6 +792,7 @@ if (part == "frame") translate([0, 0, bar_t]) rotate([180, 0, 0]) frame();      
 else if (part == "yoke") translate([0, 0, -bar_t]) yoke();                                // bridge down
 else if (part == "dowel") dowel();                                                       // on end: print 4
 else if (part == "case") translate([0, 0, -y_cov_in]) rotate([90, 0, 0]) case_body();    // face up, open back down
+else if (part == "case_usb") translate([0, 0, -y_cov_in]) rotate([90, 0, 0]) case_usb(); // the test case, the same way
 else if (part == "cover") translate([0, 0, -y_back]) rotate([90, 0, 0]) cover();          // outer face down
 else if (part == "kickstand") kickstand();                                               // flat
 else if (part == "pin") translate([0, 0, pin_len + pin_ht]) rotate([180, 0, 0]) pin();    // head down
@@ -905,12 +922,13 @@ else if (part == "piece") {
       cylinder(d = 3.0, h = 1 + 2.8, $fn = 32);
       translate([0, 0, 3.8]) sphere(d = 3.0, $fn = 32);
     }
-    // Q1 and Q3 (BCX56, SOT-89) on the LED board's back: KiCad doesn't mesh their 3D model. KiCad board
-    // positions (X, Y) from led-board.kicad_pcb; scad x = -X, z = axis - Y.
-    if (piece == "sot89") for (q = [[18.85, -4.3], [-19.9, 4.25]]) translate([-q[0], ledb_b, cz_o - q[1]]) {
-      translate([-2.25, -1.5, -1.25]) cube([4.5, 1.5, 2.5]);
-      for (dx = [-1.5, 0, 1.5]) translate([dx - 0.25, -0.4, -2.0]) cube([0.5, 0.4, 0.8]);   // leads
-    }
+    // Q1 and Q3 (BCX56, SOT-89) on the LED board's back: KiCad doesn't mesh their 3D model. Positions from
+    // sot89_q; scad x = -X, z = axis - Y. Turned 270 their leads point up (-Y), turned 90 down.
+    if (piece == "sot89") for (i = [0, 3]) let(q = [for (j = [0:2]) sot89_q[i + j]], s = q[2] == 270 ? 1 : -1)
+      translate([-q[0], ledb_b, cz_o - q[1]]) {
+        translate([-2.25, -1.5, -1.25]) cube([4.5, 1.5, 2.5]);
+        for (dx = [-1.5, 0, 1.5]) translate([dx - 0.25, -0.4, s > 0 ? 1.2 : -2.0]) cube([0.5, 0.4, 0.8]);   // leads
+      }
     if (piece == "switch") {   // SW1 on the LED board's top edge (KiCad has no 3D model for it)
       translate([btn_x - sw_body[0] / 2, ledb_b - sw_body[1], ledb_top - 0.54 - sw_body[2]]) cube(sw_body);
       translate([btn_x - 0.75, sw_y - 0.6, ledb_top - 0.55]) cube([1.5, 1.2, 0.55 + sw_act_proud]);

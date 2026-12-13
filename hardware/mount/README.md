@@ -84,7 +84,7 @@ The camera board has four through-holes on its back, right behind the USB-C sock
 
 The gap under the camera board is 1.5 mm (`wire_gap`), so the wires and the flat cable must lie flat there.
 
-**Route:** behind the camera board, the cable lies along the pod's floor and snaps into a groove in the bottom edge of the lid's back plate, 16 mm right of centre. From there it runs back over the frame's pad and drops off its back edge, clear of the centred kickstand and its knob.
+**Route:** behind the camera board, the cable lies along the pod's floor and leaves through a round hole in the lid's back plate, just above the floor and 16 mm right of centre. From there it runs back over the frame's pad and drops off its back edge, clear of the centred kickstand and its knob.
 
 **Orientation:** put the socket's edge at the top, so the bottom middle is free for the cover's middle presser. If the picture comes out upside down, rotate it 180° in the tracker; that also swaps left and right.
 
@@ -107,8 +107,9 @@ The parts take up 180 × 180 mm, centred on a 220 mm bed. `python make_3mf.py --
 | `frame` | Top face down | Hooks 110 mm apart on the monitor's curve; 4 blind dowel holes in the pad's top; kickstand lugs underneath; support the kickstand bore |
 | `yoke` | Bridge down | Four blind dowel holes in the bridge's base, opening onto the bed; support the two cheek holes |
 | `dowel` | On end | Print 4. 4 mm × 8.9 mm pins with chamfered ends. |
-| `case` | Face up, open back down | Open at the back and the bottom; the dovetail grooves run up the side walls' insides. Support the bay under the front wall, the guards' lips, the knob bore and the pin socket |
-| `cover` | Back plate's outer face down | The lid: an L of the back plate and the floor, which stands up from the plate. It needs no supports. 4 × M2 × 8 countersunk screws; the cable groove is in the plate's bottom edge |
+| `case` | Face up, open back down | Open at the back and the bottom; the floor's slots run up the side walls' insides and across the front wall's. Support the bay under the front wall, the guards' lips, the knob bore and the pin socket |
+| `case_usb` | Face up, open back down | Test case, for trying the camera before you have the LED board. It is the case plus a 13.5 × 8 mm hole in the top wall over the camera's USB-C socket, so an ordinary USB-C cable plugs in from above; the plug's moulded body passes down through the wall. Not on the print plate. Supports as for `case` |
+| `cover` | Back plate's outer face down | The lid: an L of the back plate and the floor, which stands up from the plate. It needs no supports. 4 × M2 × 8 countersunk screws; a round hole in the plate for the cable |
 | `pin` | Head down | Right pivot. It goes through the right cheek's round hole and is glued into the case. |
 | `kickstand` | Flat | Add felt or rubber in the foot recess |
 | `knob_tilt`, `knob_kick` | Head down | Printed M10 × 1.5 thumbscrews |
@@ -117,7 +118,11 @@ The parts take up 180 × 180 mm, centred on a 220 mm bed. `python make_3mf.py --
 
 The case and cover meet on square edges. Only their outside edges are rounded.
 
-**The lid:** the cover is an L-shaped lid. Its back plate and the pod's floor are one piece. The floor has a dovetail along each side edge, 2 mm deep, which slides into a groove in the side wall's inside. The dovetails' tops are flush with the floor, and their bottoms slope down toward the tips, so the floor can't drop out and the side walls can't spread. Slide the lid in from the back until the plate seats on the case. The floor's front edge stops 0.3 mm short of the front wall. There is 0.15 mm of clearance on each face. If the lid is tight, sand the dovetails rather than the grooves.
+**The lid:** the cover is an L-shaped lid. Its back plate and the pod's floor are one piece. The floor has a rectangular tongue, 1.5 mm thick and flush with its top, on three edges:
+- **Sides:** each side tongue reaches 2 mm into a slot in the side wall's inside.
+- **Front:** the front tongue reaches 1 mm into a slot along the bottom of the front wall.
+
+Slide the lid in from the back on the side tongues until the front tongue enters its slot and the plate seats on the case. The floor is then held on three sides, so pressing on the pod's bottom doesn't bend it. The floor's front edge stops 0.3 mm short of the front wall. There is 0.15 mm of clearance on each face. If the lid is tight, sand the tongues rather than the slots.
 
 The top wall and the floor are 3 mm thick; the front wall is 2 mm.
 
@@ -138,7 +143,7 @@ The top wall and the floor are 3 mm thick; the front wall is 2 mm.
 7. Drop a nut into its pocket inside the case's left wall.
 8. Slide the camera board in from the back, bezels first, until the bezels stop on the guards' lips. The wires run under the camera board's bottom edge.
    - With a 46 mm LED board from the first order, the bezels can't pass its ends ([why](../led-board/README.md#width)), so it goes in with the camera. In step 5, solder the LEDs' leads but skip the glue, then draw the LED board, with its LEDs, back out of the case. After step 6, sit the LED board between the lens holders' barrels, behind the bezels, as far from the camera board as it will sit in the case. Put a dab of glue on each peg, then slide the camera and the LED board in together. The LEDs find their holes and the board its pegs as the bezels reach the lips.
-9. Snap the cable into the groove in the lid's back plate, with the cable's jacket lying on the floor. Slide the lid in from the back, its floor under the camera board and its dovetails in the side walls' grooves, until the plate seats on the case. Keep the wires on top of the floor as it goes in. Fit the 4 screws. The lid's three pressers push on the board's ends and the middle of its bottom edge, and hold the bezels against the lips.
+9. Before soldering, thread the cable's bare-wire end through the round hole in the lid's back plate, from outside. Its jacket ends on the floor. Slide the lid in from the back, its floor under the camera board and its tongues in the side walls' slots, until its front edge enters the front wall's slot and the plate seats on the case. Keep the wires on top of the floor as it goes in. Fit the 4 screws. The lid's three pressers push on the board's ends and the middle of its bottom edge, and hold the bezels against the lips.
 10. Set the case between the cheeks, lined up with their holes.
 11. Push the pin through the right cheek's round hole into the case's socket, with a little glue on the pin's tip only.
 12. Screw the tilt knob through the left cheek into the nut.

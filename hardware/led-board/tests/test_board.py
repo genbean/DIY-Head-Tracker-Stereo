@@ -281,5 +281,7 @@ def test_case_matches_board():
     assert scad_num("ind_x") == -B.IND_X
     assert scad_num("btn_x") == -B.SW_ACT_X
     assert (scad_num("ledb_w"), scad_num("ledb_h")) == (B.BOARD_W, B.BOARD_H)
+    # the renders' SOT-89 ghosts (KiCad doesn't mesh that package) stand where Q1 and Q3 are placed
+    assert scad_list("sot89_q") == (*B.PLACE["Q1"], *B.PLACE["Q3"])
     assert (scad_num("sw_act_h"), scad_num("sw_act_proud"), scad_num("sw_travel")) == \
         (B.SW_ACT_H, B.SW_ACT_PROUD, B.SW_TRAVEL)

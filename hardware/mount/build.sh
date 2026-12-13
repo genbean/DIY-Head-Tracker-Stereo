@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")"
 O="${OPENSCAD:-/c/Program Files/OpenSCAD/openscad.com}"
 mkdir -p stl img
-for p in frame yoke case cover pin dowel kickstand knob_tilt knob_kick nut plunger; do
+for p in frame yoke case case_usb cover pin dowel kickstand knob_tilt knob_kick nut plunger; do
   "$O" -D "part=\"$p\"" -o stl/$p.stl camera.scad 2>&1 | grep -E "WARNING|ERROR|Volumes" || true
 done
 # every printed part on one plate, in its print orientation, spaced for supports

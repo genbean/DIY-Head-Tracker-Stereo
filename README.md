@@ -76,7 +76,7 @@ From front to back:
 2. **Front wall:** four IR LEDs and the green power light push through it from inside. Their flanges stop against the wall. A raised bezel between the guards wraps the IR LEDs up to their domes, so they light forward but not sideways; the green light sits inset in it.
 3. **[LED / power board](hardware/led-board/README.md):** sits on two pegs on the wall's inside, right behind the LED flanges, with the LED leads soldered through it. A side-push switch on its top edge sits under the **power button plunger**, which pokes up through the pod's top wall.
 4. **Camera board:** its bezels bear on the guards' lips. Wires run under its bottom edge to the LED board.
-5. **Cover:** an L-shaped lid: the back plate and the pod's floor in one piece. It slides in from the back on dovetails in the side walls, then takes four countersunk M2 × 8 screws. Three pressers on its inside push the camera board forward: two on its part-free ends, one at the middle of its bottom edge. The USB cable snaps into a groove in its bottom edge.
+5. **Cover:** an L-shaped lid: the back plate and the pod's floor in one piece. It slides in from the back in slots in the side walls, its front edge seats in a slot in the front wall, and it takes four countersunk M2 × 8 screws. Three pressers on its inside push the camera board forward: two on its part-free ends, one at the middle of its bottom edge. The USB cable passes through a round hole in its back plate, just above the floor.
 
 ![Inside the pod with the cover off](docs/images/inside.png)
 

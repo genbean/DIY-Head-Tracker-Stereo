@@ -113,7 +113,7 @@ def test_camera_fits_guards():
     assert c["ind_inset"] > 0.3 and abs(c["dome"] - 2.45) < 0.01, c
 
 
-@pytest.mark.parametrize("part", ["frame", "yoke", "case", "cover", "pin", "dowel", "kickstand", "knob_tilt", "knob_kick", "nut",
+@pytest.mark.parametrize("part", ["frame", "yoke", "case", "case_usb", "cover", "pin", "dowel", "kickstand", "knob_tilt", "knob_kick", "nut",
                                   "plunger"])
 def test_parts_render(part):
     out = render(part)

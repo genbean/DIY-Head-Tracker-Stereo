@@ -17,13 +17,13 @@
 //   case      : the camera pod. Its tilt axis runs through its middle, so the camera's weight puts no
 //               torque on the tilt lock. It sits between the cheeks' round holes: on its left, the tilt
 //               knob screws into a nut in its wall; on its right, the pivot pin goes into a socket in its wall.
-//               Four IR LEDs sit in its front wall between the lenses. Prints front face down (it is too
-//               long and thin to stand on its side).
+//               Four IR LEDs sit in a raised bezel on its front, between the lens guards. Prints face up,
+//               open back on the bed, with supports (the bay under the front wall, the guards' lips).
 //   pin       : the right pivot: a round pin glued into the pod, turning in the cheek's round hole. It is a
 //               separate part because the pod could not get a moulded stub into a closed hole in a one-piece
 //               yoke. Prints head down.
-//   cover     : back plate, four M2 x 8 countersunk screws. Its joint with the case is square-edged. Two pressers on its inside hold the board against
-//               the front wall by its ends, so the board needs no mounting holes (set `holes` if yours has
+//   cover     : back plate, four M2 x 8 countersunk screws. Its joint with the case is square-edged. Two pressers on its inside push the board
+//               forward by its part-free ends, so the bezels bear on the guards' lips and the board needs no mounting holes (set `holes` if yours has
 //               them and you want standoffs as well). The USB cable snaps into a groove in its bottom edge,
 //               right of the kickstand lugs, so it drapes clear of them. Outer face down.
 //
@@ -35,15 +35,17 @@
 // twisted right up to the board. The socket's edge goes at the bottom; if the picture comes out upside
 // down, rotate it 180 deg in the tracker (that also swaps left and right).
 //
-// Lenses: the front wall bears on the lens holders' front faces; each lens's barrel passes through a hole in
-// it and its wide front ring sits outside the pod, in front of the wall. To assemble,
-// unscrew the lenses, put the board in from the back, fit the cover, then screw the lenses back in through
-// the front and focus them.
+// Lenses: fixed in their holders. Each holder is a slim barrel from the board with a wide bezel at its front;
+// the bezels pass through bores in the front wall and stand bezel_proud ahead of it, inside printed guard
+// rings. A tapered lip on each guard laps the bezel's front face outside the glass and stops the board going
+// forward; the cover's pressers push it there. To assemble, slide the board in from the back until the bezels
+// stop on the lips, then fit the cover.
 //
 // IR LEDs: 4 x 5 mm 850 nm (Vishay TSHG6400) through holes in the front wall, their flanges against the
-// wall, soldered to the IR LED and power board (hardware/led-board) right behind them. That board sits on
-// two pegs on the wall's inside, between the lens holders; it drives the LEDs at a set current, carries a
-// green power light that shows through a hole between the middle LEDs, and switches the camera's power
+// wall, soldered to the IR LED and power board (hardware/led-board) right behind them. A raised bezel on the
+// front, running between the guards, wraps their bodies up to the domes' base, so they light forward but not
+// sideways. The board sits on two pegs on the wall's inside, between the lens holders' barrels; it drives the
+// LEDs at a set current, carries a green power light that sits inset in a hole between the middle LEDs, and switches the camera's power
 // with a button on its top edge, worked through the top wall by the plunger.
 //   plunger   : the power button's plunger. Prints flange down; drop it into its hole from inside.
 //   kickstand : a tapered arm with a felt pad recess on its foot. Prints flat.
@@ -55,9 +57,9 @@
 //          the cheek between its head and the pod.
 //   kick : the kickstand sits between two lugs; the knob squeezes the lugs onto it (the thin lug flexes).
 //
-// BOARD SIZE: from the MMlove listing's drawing (80 x 16.5 mm board, 20 mm from the board's front to the
-// lenses' fronts); the lens spacing, holder and lens sizes are scaled from its photos. Measure yours and
-// change the numbers under "camera board" before printing.
+// BOARD SIZE: the bezels, lens glass, board thickness, bezel spacing and reach are measured on an SVPRO board;
+// the 80 x 16.5 mm board outline is from the listing, and the bezel's length and the barrel behind it are
+// estimates (bezel_len, barrel_d). Measure yours and change the numbers under "camera board" before printing.
 //
 // Parts: part = "frame" | "yoke" | "case" | "cover" | "pin" | "kickstand" | "knob_tilt" | "knob_kick" | "plunger"
 //               | "nut" | "assembly" | "exploded"
@@ -94,20 +96,21 @@ which = "";            // interference: which pair to intersect
 angle = 0;             // interference: tilt or kickstand angle for that pair
 piece = "";            // part = "piece": one piece in its assembled place, for the renders (hardware/render)
 
-/* ---- camera board: dual OV9281, SVPRO / MMlove (measure yours) ---- */
+/* ---- camera board: dual OV9281, SVPRO (measured; the lenses are fixed in their bezels) ---- */
+IN         = 25.4;   // the measurements were taken in inches
 board_w    = 80;     // board length (x)
-board_h    = 16.5;   // board height (z)
-board_t    = 1.6;    // board thickness
-baseline   = 64;     // lens centre to lens centre (photo: ~64); the lenses sit symmetrically about the centre
+board_h    = 16.5;   // board height (z): the bezels overhang its top and bottom edges
+board_t    = 0.038 * IN;   // board thickness
+baseline   = 2.370 * IN;   // bezel centre to bezel centre; they sit symmetrically about the centre
 holes      = [];     // optional M2 standoffs, board-centre coordinates [x, z], e.g. [[-37, 0], [37, 0]]
 hole_d     = 2.2;    // board mounting holes (M2); used only for the ghost board
-holder_w   = 16;     // lens holder footprint (square, centred on each lens); the front wall bears on its face
-holder_h   = 10;     // lens holder height above the board front
-barrel_d   = 13;     // lens barrel between the holder and the front ring: it passes through the front wall
-lens_hole  = 14;     // hole in the front face for each barrel
-ring_d     = 20;     // the lens's wide front ring, outside the pod (photo: 19-20 mm)
-ring_len   = 7;      // its length
-lens_len   = 20;     // board front face to lens front (listing drawing: 20 mm; it moves a little with focus)
+bezel_d    = 0.69 * IN;    // each lens's bezel: the wide front of its holder, which can't be unscrewed
+bezel_len  = 6;      // the bezel's wide section, back from its front face (under 0.24")
+barrel_d   = 13;     // the slimmer holder behind it, down to the board (under 0.535"): the LED board's ends pass it
+glass_d    = 0.585 * IN;   // the lens glass in the bezel's front face: the guard's lip stays outside it
+bezel_reach = 0.935 * IN;  // bezel front to the board's back face
+bezel_proud = 0.165 * IN;  // bezel front ahead of the pod's front face
+press_zone = 0.160 * IN;   // the board's back has no parts this close to its two short edges: the cover presses there
 back_clear = 7;      // behind the board: its parts, the solder joints and the USB cable lying behind them
 board_gap  = 0.4;    // board edge to wall
 
@@ -124,6 +127,7 @@ led_hole   = 5.2;    // through the front wall for the 5 mm body; the LED stops 
 led_flange = 5.8;    // flange diameter
 led_len    = 8.6;    // flange's back face to the dome's tip
 led_flange_t = 1.0;  // flange thickness: the LED board sits right behind the flanges
+led_d      = 4.9;    // body, and its round dome's diameter
 wire_gap   = 1.5;    // under the camera board: the USB wires and the flat cable pass round its bottom edge
 
 /* ---- IR LED and power board (hardware/led-board; board.py holds the originals, tests check they agree) ---- */
@@ -139,6 +143,8 @@ peg_len    = led_flange_t + ledb_t + 0.5;
 ind_x      = 0;      // green power light (board.py IND_X): a 3 mm LED through the front wall
 ind_hole   = 3.1;
 ind_flange = 3.8;
+ind_len    = 5.3;    // its flange's back face to its dome's tip
+ind_csk    = 0.8;    // countersink round its hole in the LED bezel, so it shows from the side
 // power button: SW1 (Alps SKRTLAE010) on the board's top edge, worked through the top wall by a plunger
 btn_x      = 0;      // -board.py SW_ACT_X
 sw_act_h   = 1.75;   // board.py SW_ACT_H: actuator centre behind the board's back face
@@ -168,15 +174,19 @@ pilot_d = 1.6;       // M2 cuts its own thread in a 1.6 mm pilot
 pilot_depth = 9;     // takes M2 x 6 pan head or M2 x 8 countersunk through the 1.6 mm board
 tongue_d = 1.5;      // cover's locating rim, into the case opening
 fit     = 0.2;       // locating clearance per side
-presser_w = 5;       // cover pressers: on the board's back at its two ends
-presser_in = 4;      // presser centre, in from each board end
+presser_w = 3;       // cover pressers: on the board's back at its two ends, inside press_zone
+presser_in = 2;      // presser centre, in from each board end
 
-/* ---- optional filter recess: one strip of exposed film or IR gel over both lenses ---- */
-// Off by default: the recess is on the face that prints on the bed, and the layers above it bridge.
-filter_recess = false;
-filter_w      = 78;  // covers both lenses (baseline + a lens hole and margin)
-filter_h      = 15;
-filter_depth  = 0.6;
+/* ---- lens guards and the LED bezel on the pod's front ---- */
+bore_fit  = 0.2;     // bezel to its bore through the front wall and the guard, per side
+guard_t   = 1.4;     // guard ring's wall round each bezel (it stops just short of the outer IR LEDs' domes)
+lip_d     = 15.5;    // the lip over the bezel's front face: its opening, just wider than the glass
+lip_land  = 0.3;     // straight land at the opening, then the taper opens forward
+lip_t     = 1.6;     // lip thickness at the bore: the guard's front stands this far ahead of the bezel's
+lip_taper = 45;      // the taper's half angle (the lenses see 39.5 deg off axis in the corners)
+guard_ch  = 0.6;     // chamfer on the guard's outer front edge
+ledbz_h   = 12;      // the raised LED bezel between the guards: its height, centred on the axis
+ledbz_r   = 1.0;     // its corner radius, seen from the front
 
 /* ---- frame ---- */
 bar_t      = 5;              // plate thickness; it lies flat on the monitor top
@@ -190,7 +200,7 @@ monitor_r  = 1800;           // curved monitor's radius (1000R = 1000, 1500R, 18
 top_chamfer = 1.2;           // on the plate's top edges
 
 /* ---- yoke and tilt ---- */
-setback    = 21.5;           // pod's front face behind the monitor's front edge (the lens fronts stand 8 mm ahead of it)
+setback    = 21.5;           // pod's front face behind the monitor's front edge (the bezels stand 4.2 mm ahead of it)
 tilt_z     = 38;             // tilt axis (the pod's centre, and the lenses' axis) above the monitor top
 tilt_range = [-15, 15];
 ch_t       = 6;              // cheek thickness
@@ -202,6 +212,7 @@ pin_in     = 6;              // the pin's depth in the pod's wall
 pin_hd     = 15;             // its head, outside the cheek
 pin_ht     = 2;
 vfov       = 2 * atan(400 / 914);   // vertical field: 1280 x 800 per lens at f = 914 px (70 deg horizontal)
+diag_half  = atan(norm([640, 400]) / 914);   // half the diagonal field: the corners' rays, 39.5 deg off axis
 
 /* ---- kickstand ---- */
 kick_z     = -13;            // kickstand hinge below the monitor top; it sits under the yoke's back edge
@@ -237,17 +248,23 @@ dowel_fin = 3.5;             // and in the frame's 5 mm pad
 /* ---- derived ---- */
 y_front   = 4.5;                                // case frame: front face of the pod
 y_fin     = y_front - wall;                     // inside of the front face
-y_board_f = y_fin - holder_h;                   // board's front face: the holders bear on the front wall
-y_board_b = y_board_f - board_t;
+y_bz      = y_front + bezel_proud;              // bezel fronts, against the guards' lips
+y_guard   = y_bz + lip_t;                       // guards' front faces
+y_board_b = y_bz - bezel_reach;                 // board's back face: the cover's pressers push it forward
+y_board_f = y_board_b + board_t;
 y_cov_in  = y_board_b - back_clear;             // cover's inner face / back of the shell walls
 y_back    = y_cov_in - cover_t;                 // back of the pod
+y_ledbz   = y_fin - 0.05 + led_len - led_flange_t - led_d / 2;   // LED bezel's face: level with the domes' base
 cav_w     = board_w + 2 * board_gap;
-cav_h     = board_h + 2 * board_gap + wire_gap;
+cav_up    = max(board_h / 2 + board_gap, bezel_d / 2 + 0.3);     // bay above the axis: the bezels pass through it
+cav_h     = wire_gap + board_gap + board_h / 2 + cav_up;
 case_hw   = cav_w / 2 + side_t;
 cz_f      = wall;                               // case frame: pod bottom at z = 0, bay floor
 cz_bb     = cz_f + wire_gap + board_gap;         // board's bottom edge: the socket's mouth
 cz_o      = cz_bb + board_h / 2;                 // optical axis
-y_lens    = y_board_f + lens_len;                // lens fronts (case frame), outside the pod
+y_lens    = y_bz;                                // lens fronts (case frame), outside the pod
+bore_r    = bezel_d / 2 + bore_fit;              // bezel bore through the front wall and the guard
+guard_r   = bore_r + guard_t;
 cz_top    = cz_f + cav_h + wall;
 pv        = [(y_front + y_back) / 2, cz_top / 2];   // case frame: the tilt axis, at the pod's centre
 LENS_X    = [-baseline / 2, baseline / 2];
@@ -305,9 +322,9 @@ function cam_cg(tilt) = cam_pt([(y_front + y_back) / 2, cz_top / 2], tilt);
 function lens_pt(tilt) = cam_pt([y_lens, cz_o], tilt);
 // how far (deg) the field's lowest ray passes above the frame's front-top edge
 function fov_margin(tilt) = let(l = lens_pt(tilt)) (tilt - vfov / 2) - atan2(bar_t - l[1], hook_front - l[0]);
-// the pod's lowest point (its bottom corners, and the lens rings' bottoms in front of it) above the bridge
-function swing_clear(tilt) = min([for (c = [[y_back, 0], [y_front, 0], [y_lens, cz_o - ring_d / 2],
-  [y_lens - ring_len, cz_o - ring_d / 2]]) cam_pt(c, tilt)[1]]) - yb_top;
+// the pod's lowest point (its bottom corners, and the guards' bottoms in front of it) above the bridge
+function swing_clear(tilt) = min([for (c = [[y_back, 0], [y_front, 0], [y_guard, cz_o - guard_r],
+  [y_front, cz_o - guard_r]]) cam_pt(c, tilt)[1]]) - yb_top;
 // where the USB cable leaves the cover's groove (world), and how far behind a monitor's back it hangs
 function cable_exit(tilt) = cam_pt([y_back, cz_f + cable_d / 2], tilt);
 
@@ -333,23 +350,30 @@ assert(swing_clear(tilt_range[0]) >= 1 && swing_clear(tilt_range[1]) >= 1, "pod 
 assert(yb_top >= bar_t + 4, "bridge too thin: raise tilt_z");
 assert(cable_x - cable_d / 2 > KB3[1] + 2, "USB cable drapes onto the kickstand lugs");
 assert(cable_x + cable_d / 2 < PRESS_X[1] - presser_w / 2 - 1, "USB cable groove under a cover presser");
-assert(barrel_d < lens_hole && lens_hole < holder_w, "front wall can't pass the barrel or bear on the holders");
-assert(y_lens - ring_len > y_front + 0.5, "lens rings reach back into the front wall: lens_len, ring_len, holder_h");
+assert(barrel_d < bezel_d && glass_d < lip_d && lip_d < bezel_d - 1.5, "the lip must clear the glass and still bear on the bezel's face");
+assert(lip_d / 2 >= glass_d / 2 + lip_land * tan(diag_half) && lip_taper >= diag_half, "the guard's lip cuts into the lenses' view");
+assert(cz_o - bezel_d / 2 > cz_f + 0.3, "bezels don't pass over the bay's floor");
+assert(press_zone >= presser_in + presser_w / 2 + 0.3 && presser_in - presser_w / 2 >= 0, "cover pressers miss the board's part-free ends");
 assert(x_nut_t + hn_t < -board_w / 2 - 0.3, "tilt knob reaches the board");
 assert(cz_top >= nut_pd + 2 * 1.5, "pod too low for the tilt nut: raise wall");
 assert(cov_sx - pilot_d / 2 > -x_nut_t + 1.5, "left cover screws run into the tilt nut pocket");
 assert(cov_sz - pilot_d / 2 > pv[1] + bore_d / 2 + 1, "top cover screws run into the knob's bore or the pin's socket");
 assert(cov_sz_lo + pilot_d / 2 < pv[1] - bore_d / 2 - 1, "bottom cover screws run into the knob's bore or the pin's socket");
 assert(case_hw - pin_in > cav_w / 2 + 1.5, "pin socket breaks into the camera bay");
-assert(max([for (x = led_x) abs(x)]) + led_flange / 2 < baseline / 2 - holder_w / 2 - 0.5, "LEDs run into the lens holders");
-assert(max([for (x = led_x) abs(x)]) + led_hole / 2 < baseline / 2 - ring_d / 2 - 1, "LEDs too close to the lens rings");
+assert(max([for (x = led_x) abs(x)]) + led_flange / 2 < baseline / 2 - barrel_d / 2 - 0.5, "LEDs run into the lens holders");
+assert(max([for (x = led_x) abs(x)]) + led_hole / 2 < baseline / 2 - bore_r - 1, "LEDs too close to the bezel bores");
+assert(max([for (x = led_x) abs(x)]) + led_d / 2 + 0.2 <= baseline / 2 - guard_r, "the guards run into the outer IR LEDs' domes");
+assert(y_guard >= y_fin - 0.05 + led_len - led_flange_t, "LED domes stand ahead of the guards: the lenses see their side light");
+assert(y_bz - bezel_len > y_fin, "bezels' wide section reaches back past the front wall, into the LED board's space");
+assert(y_ledbz - (ledb_f + 0.01 + ind_len) > 0.3, "the power light stands proud of the LED bezel");
+assert(ledbz_h / 2 < guard_r && ledbz_h > ind_hole + 2 * ind_csk + 2 && ledbz_h > led_hole + 3, "LED bezel's height");
 assert(min([for (x = led_x) abs(x)]) - 1.27 - 0.5 > 4.47, "LED leads run into the USB-C socket");
-assert(led_len - 1 - wall < y_lens - y_front, "LED domes stand ahead of the lenses");
-assert(baseline / 2 + holder_w / 2 <= board_w / 2 + 0.5, "lens holders hang off the board's ends");
-assert(baseline / 2 + ring_d / 2 < case_hw - 2, "lens rings stick out past the pod's sides");
+assert(baseline / 2 + bezel_d / 2 <= board_w / 2 + 0.5, "bezels hang off the board's ends");
+assert(baseline / 2 + guard_r < case_hw - 2, "guards stick out past the pod's sides");
+assert(cz_o + guard_r < cz_top - 0.5 && cz_o - guard_r > 0.5, "guards stick out past the pod's top or bottom");
 assert(min([for (p = concat(peg_x, [ind_x]), x = led_x) abs(p - x)]) >= led_flange / 2 + max(peg_d, ind_hole) / 2 + 0.5,
        "a peg or the power light runs into an IR LED's flange");
-assert(ledb_w / 2 <= baseline / 2 - holder_w / 2 - 0.5, "LED board runs into the lens holders");
+assert(ledb_w / 2 <= baseline / 2 - barrel_d / 2 - 0.5, "LED board runs into the lens holders");
 assert(ledb_top < cav_top - 0.3 && cz_o - ledb_h / 2 > cz_f + 0.3, "LED board doesn't fit the bay's height");
 assert(abs(btn_x) + btn_hole / 2 < cav_w / 2 - 1 && abs(btn_x) + plunger_flange[0] / 2 + 0.3 < cov_sx - pilot_d / 2 - 1,
        "button hole runs into a cover screw or the side walls (and the tilt bore in them)");
@@ -359,8 +383,9 @@ assert(plunger_d < btn_hole && plunger_flange[0] > btn_hole + 1 &&
 assert(max(usb_wire_d, flat_t) <= wire_gap && usb_wires_x[0] > flat_x[1], "wires don't fit under the camera board");
 
 echo(str("pod ", r1(2 * case_hw), " wide x ", r1(y_front - y_back), " deep x ", r1(cz_top), " tall; lenses ",
-         baseline, " apart, ", r1(lens_pt(0)[1]), " mm above the monitor top; lens fronts ", r1(y_lens - y_front),
-         " mm proud of the pod, ", r1(-lens_pt(0)[0]), " mm behind the monitor's front at 0 deg"));
+         r1(baseline), " apart, ", r1(lens_pt(0)[1]), " mm above the monitor top; bezel fronts ", r1(y_lens - y_front),
+         " mm proud of the pod, guards ", r1(y_guard - y_front), ", LED bezel ", r1(y_ledbz - y_front), "; lens fronts ",
+         r1(-lens_pt(0)[0]), " mm behind the monitor's front at 0 deg"));
 
 /* ---- helpers ---- */
 // A prism along x from x0 to x1 with a convex (y, z) profile, every edge rounded to r.
@@ -502,27 +527,53 @@ module yoke() difference() {
 }
 
 /* ---------- pod: camera box on its tilt axis (case frame: bottom at z = 0) ---------- */
-// It prints front face down; the round holes across it (knob bore, pin socket) want supports.
+// The front: a guard ring round each bezel, with a tapered lip over the bezel's front face that stops the
+// board going forward (the cover's pressers push it there), and between the guards a raised LED bezel whose
+// face is level with the IR LEDs' domes' base, so they light forward but not sideways. The green power
+// light sits inset in it.
+// It prints face up, open back on the bed: support the bay under the front wall and the guards' lips, and the
+// round holes across it (knob bore, pin socket).
+module guard() {   // round a bezel, along +z from the pod's front face (z = 0), less its bore
+  h = y_guard - y_front + edge_r;
+  translate([0, 0, -edge_r]) {
+    cylinder(r = guard_r, h = h - guard_ch, $fn = 96);
+    translate([0, 0, h - guard_ch - 0.01]) cylinder(r1 = guard_r, r2 = guard_r - guard_ch, h = guard_ch + 0.01, $fn = 96);
+  }
+}
+module guard_bore() {   // the bezel's bore up to its front face, then the lip's opening: a land, then the taper
+  translate([0, 0, -wall - 1]) cylinder(r = bore_r, h = wall + 1 + bezel_proud, $fn = 96);
+  translate([0, 0, bezel_proud - 0.01]) cylinder(d = lip_d, h = lip_land + 0.02, $fn = 96);
+  t = lip_t - lip_land;
+  translate([0, 0, bezel_proud + lip_land])
+    cylinder(d1 = lip_d, d2 = lip_d + 2 * (t + 1) * tan(lip_taper), h = t + 1, $fn = 96);
+}
+module ledbz2d() offset(r = ledbz_r) offset(delta = -ledbz_r) square([baseline, ledbz_h], center = true);
 module case_body() difference() {
   union() {
     difference() {
-      intersection() {   // shell: rounded edges, but square where it meets the cover
-        rprism(-case_hw, case_hw, [[y_cov_in - 2 * edge_r, 0], [y_front, 0], [y_front, cz_top], [y_cov_in - 2 * edge_r, cz_top]]);
-        translate([-case_hw - 1, y_cov_in, -1]) cube([2 * case_hw + 2, y_front - y_cov_in + 1, cz_top + 2]);
+      union() {
+        intersection() {   // shell: rounded edges, but square where it meets the cover
+          rprism(-case_hw, case_hw, [[y_cov_in - 2 * edge_r, 0], [y_front, 0], [y_front, cz_top], [y_cov_in - 2 * edge_r, cz_top]]);
+          translate([-case_hw - 1, y_cov_in, -1]) cube([2 * case_hw + 2, y_front - y_cov_in + 1, cz_top + 2]);
+        }
+        // the guards, and the raised LED bezel running between them (its ends lie inside them)
+        for (x = LENS_X) translate([x, y_front, cz_o]) rotate([-90, 0, 0]) guard();
+        translate([0, y_front - 0.01, cz_o]) rotate([-90, 0, 0]) linear_extrude(y_ledbz - y_front + 0.01) ledbz2d();
       }
       // camera bay, open at the back
       translate([-cav_w / 2, y_cov_in - 1, cz_f]) cube([cav_w, y_fin - y_cov_in + 1, cav_h]);
-      // lens holes and the optional filter strip
-      for (x = LENS_X) translate([x, y_fin - 1, cz_o]) rotate([-90, 0, 0]) cylinder(d = lens_hole, h = wall + 2, $fn = 96);
+      // the bezels' bores through the front wall and the guards, with the lips
+      for (x = LENS_X) translate([x, y_front, cz_o]) rotate([-90, 0, 0]) guard_bore();
       // IR LEDs, pushed through from inside, and the green power light between them
-      for (x = led_x) translate([x, y_fin - 1, cz_o]) rotate([-90, 0, 0]) cylinder(d = led_hole, h = wall + 2, $fn = 32);
-      translate([ind_x, y_fin - 1, cz_o]) rotate([-90, 0, 0]) cylinder(d = ind_hole, h = wall + 2, $fn = 32);
+      for (x = led_x) translate([x, y_fin - 1, cz_o]) rotate([-90, 0, 0]) cylinder(d = led_hole, h = y_ledbz - y_fin + 2, $fn = 32);
+      translate([ind_x, y_fin - 1, cz_o]) rotate([-90, 0, 0]) {
+        cylinder(d = ind_hole, h = y_ledbz - y_fin + 2, $fn = 32);
+        translate([0, 0, y_ledbz - y_fin + 1 - ind_csk]) cylinder(d1 = ind_hole, d2 = ind_hole + 2 * ind_csk + 0.02, h = ind_csk + 0.01, $fn = 32);
+      }
       // power button: the plunger's hole through the top wall, and the pocket under it for its flange
       translate([btn_x, sw_y, cav_top - 1]) cylinder(d = btn_hole, h = wall + 2, $fn = 32);
       translate([btn_x - plunger_flange[0] / 2 - 0.3, pf_y[0] - 0.3, cav_top - 0.01])
         cube([plunger_flange[0] + 0.6, pf_y[1] - pf_y[0] + 0.6, pocket_top - cav_top + 0.01]);
-      if (filter_recess) translate([0, y_front - filter_depth, cz_o]) rotate([-90, 0, 0])
-        linear_extrude(filter_depth + 1) offset(r = 1) square([filter_w + 0.4 - 2, filter_h + 0.4 - 2], center = true);
       // cover screw pilots
       for (c = COV) translate([c[0], y_cov_in - 0.01, c[1]]) rotate([-90, 0, 0]) cylinder(d = pilot_d, h = 8, $fn = 16);
     }
@@ -556,7 +607,7 @@ module cover() difference() {
       square([cav_w - 2 * fit, cav_h - 2 * fit], center = true);
       square([cav_w - 2 * fit - 2.4, cav_h - 2 * fit - 2.4], center = true);
     }
-    // pressers: hold the board's ends against the front wall (through the lens holders)
+    // pressers: push the board forward by its part-free ends, so the bezels bear on the guards' lips
     for (x = PRESS_X) translate([x - presser_w / 2, y_cov_in - 0.01, cz_bb + 1]) cube([presser_w, y_board_b - 0.05 - y_cov_in + 0.01, board_h - 2]);
   }
   // M2 countersunk screws
@@ -603,17 +654,21 @@ module pod_placed(tilt) translate([0, tilt_axis[0], tilt_axis[1]]) rotate([tilt,
 module kick_placed(phi) multmatrix(M_YZ) translate([kick_axis[0], kick_axis[1], KM[0]]) rotate([0, 0, phi]) kickstand();
 
 /* ---------- ghosts for the assembly ---------- */
+// a lens holder: the slim barrel from the board, then the wide bezel, its front 0.01 short of the guard's lip
+module holder_ghost(x) translate([x, y_board_f - 0.01, cz_o]) rotate([-90, 0, 0])
+  cylinder(d = barrel_d, h = y_bz - bezel_len - y_board_f + 0.02, $fn = 48);
+module bezel_ghost(x) translate([x, y_bz - bezel_len, cz_o]) rotate([-90, 0, 0]) difference() {
+  cylinder(d = bezel_d, h = bezel_len - 0.01, $fn = 96);
+  translate([0, 0, bezel_len - 0.6]) cylinder(d = glass_d, h = 1, $fn = 96);   // the glass sits a little back
+}
 module board_ghost() {
   color("DarkGreen") difference() {
     translate([-board_w / 2, y_board_b, cz_o - board_h / 2]) cube([board_w, board_t, board_h]);
     for (h = HOLES) translate([h[0], y_board_b - 1, h[1]]) rotate([-90, 0, 0]) cylinder(d = hole_d, h = board_t + 2, $fn = 16);
   }
   for (x = LENS_X) {
-    color("DimGray") translate([x - holder_w / 2, y_board_f, cz_o - holder_w / 2]) cube([holder_w, holder_h - 0.01, holder_w]);
-    color("Black") translate([x, y_board_f + holder_h - 0.5, cz_o]) rotate([-90, 0, 0]) {
-      cylinder(d = barrel_d, h = lens_len - holder_h + 0.5 - ring_len);                    // barrel, through the wall
-      translate([0, 0, lens_len - holder_h + 0.5 - ring_len]) cylinder(d = ring_d, h = ring_len);   // front ring
-    }
+    color("DimGray") holder_ghost(x);
+    color("Black") bezel_ghost(x);
   }
   color("Silver") translate([usb_x - 4.47, y_board_f, cz_bb]) cube([8.94, sock_h, 7.35]);                // USB-C socket (unused)
   color("Gold") for (i = [-1.5:1:1.5]) translate([usb_x + i * 2.54, y_board_b + 0.01, cz_bb + pads_z])
@@ -679,7 +734,7 @@ module pod_group(tilt, cover_off = 0) pod_placed(tilt) {
 if (part == "frame") translate([0, 0, bar_t]) rotate([180, 0, 0]) frame();               // top face down
 else if (part == "yoke") translate([0, 0, -bar_t]) yoke();                                // bridge down
 else if (part == "dowel") dowel();                                                       // on end: print 4
-else if (part == "case") translate([0, 0, y_front]) rotate([-90, 0, 0]) case_body();      // front face down
+else if (part == "case") translate([0, 0, -y_cov_in]) rotate([90, 0, 0]) case_body();    // face up, open back down
 else if (part == "cover") translate([0, 0, -y_back]) rotate([90, 0, 0]) cover();          // outer face down
 else if (part == "kickstand") kickstand();                                               // flat
 else if (part == "pin") translate([0, 0, pin_len + pin_ht]) rotate([180, 0, 0]) pin();    // head down
@@ -737,6 +792,12 @@ else if (part == "checks") {
   // the plunger's top above the pod's top once the switch has operated
   echo(str("CHECK plunger travel_left=", r2(plunger_proud - sw_travel)));
   echo(str("CHECK wires gap=", r2(wire_gap - max(usb_wire_d, flat_t)), " apart=", r2(usb_wires_x[0] - flat_x[1])));
+  // the camera against the guards' lips: bezels' stand-out, bezel front to the board's back (where the pressers
+  // stop), how far the lip laps the bezel's face, the lip's opening outside the glass, the pressers' inner
+  // edge in from the board's end, the green light's inset and the IR LEDs' domes above the LED bezel
+  echo(str("CHECK camera proud=", r2(y_bz - y_front), " reach=", r2(y_bz - y_board_b), " lap=", r2(bezel_d / 2 - lip_d / 2),
+           " glass_clear=", r2(lip_d / 2 - glass_d / 2), " press_in=", r2(presser_in + presser_w / 2),
+           " ind_inset=", r2(y_ledbz - (ledb_f + 0.01 + ind_len)), " dome=", r2(y_fin - 0.05 + led_len - led_flange_t - y_ledbz)));
   for (T = [10, 15, 20, 25, 30])
     echo(str("TABLE kickstand angle for a ", T, " mm top: ", round(kick_angle(T, 0)), " deg (vertical back), ",
              round(kick_angle(T, 15)), " deg (back 15 deg)"));
@@ -818,18 +879,10 @@ else if (part == "piece") {
     }
     // the camera board, as a ghost: PCB, lens holders, lens barrels and rings, glass, USB-C socket, joints
     if (piece == "cam_pcb") translate([-board_w / 2, y_board_b, cz_o - board_h / 2]) cube([board_w, board_t, board_h]);
-    if (piece == "cam_holders") for (x = LENS_X)
-      translate([x - holder_w / 2, y_board_f, cz_o - holder_w / 2]) cube([holder_w, holder_h - 0.01, holder_w]);
-    if (piece == "lenses") for (x = LENS_X) translate([x, y_board_f + holder_h - 0.5, cz_o]) rotate([-90, 0, 0]) difference() {
-      union() {
-        cylinder(d = barrel_d, h = lens_len - holder_h + 0.5 - ring_len);
-        translate([0, 0, lens_len - holder_h + 0.5 - ring_len]) cylinder(d = ring_d, h = ring_len, $fn = 96);
-      }
-      for (i = [0:29]) rotate(i * 12) translate([ring_d / 2, 0, lens_len - holder_h + 0.5 - ring_len + 1]) cylinder(d = 1, h = ring_len - 2, $fn = 8);
-      translate([0, 0, lens_len - holder_h + 0.5 - 1.5]) cylinder(d = ring_d - 5, h = 2, $fn = 64);
-    }
-    if (piece == "lens_glass") for (x = LENS_X) translate([x, y_lens - 1.4, cz_o]) rotate([-90, 0, 0])
-      scale([1, 1, 0.35]) sphere(d = ring_d - 5.2, $fn = 64);
+    if (piece == "cam_holders") for (x = LENS_X) holder_ghost(x);
+    if (piece == "lenses") for (x = LENS_X) bezel_ghost(x);
+    if (piece == "lens_glass") for (x = LENS_X) translate([x, y_bz - 2.8, cz_o]) rotate([-90, 0, 0])
+      scale([1, 1, 0.3]) sphere(d = glass_d - 0.2, $fn = 64);
     if (piece == "usb_socket") translate([usb_x - 4.47, y_board_f, cz_bb]) cube([8.94, sock_h, 7.35]);
     if (piece == "cam_joints") for (i = [-1.5:1:1.5]) translate([usb_x + i * 2.54, y_board_b + 0.01, cz_bb + pads_z])
       rotate([90, 0, 0]) cylinder(d = 1.6, h = 1.5, $fn = 12);

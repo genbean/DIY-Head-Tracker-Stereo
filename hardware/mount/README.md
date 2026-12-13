@@ -17,41 +17,51 @@ A monitor-top mount with a long, low pod that holds a dual OV9281 stereo camera 
 
 ## Measure the board first
 
-The defaults come from two places:
-- **Stated on the MMlove listing's drawing:** the 80 × 16.5 mm board, and 20 mm from the board's front face to the front of the lenses.
-- **Scaled from its product photos (roughly):** the lens spacing, holder and lens sizes.
+The defaults come from three places:
+- **Measured on an SVPRO board:** the bezels, the lens glass, the board's thickness, the bezel spacing, the bezels' reach to the board's back, and the part-free strips at its ends.
+- **From the listing:** the 80 × 16.5 mm board outline.
+- **Estimated:** the length of the bezel's wide section and the slim barrel behind it (`bezel_len`, `barrel_d`). Measure these if you can: the LED board's ends pass the barrels.
 
-Before printing, measure your board and set these values at the top of `camera.scad`:
+Before printing, measure your board and set these values at the top of `camera.scad`. Measurements given in inches are kept in inches there (`0.69 * IN`).
 
 | Parameter | Default | What it is |
 |---|---|---|
-| `board_w` × `board_h` × `board_t` | 80 × 16.5 × 1.6 | Board length, height and thickness |
-| `baseline` | 64 | Lens centre to lens centre |
-| `holder_w`, `holder_h` | 16, 10 | Lens holder: square size, and height above the board. The front wall bears on its face. |
-| `barrel_d`, `lens_hole` | 13, 14 | Lens barrel between holder and front ring, and the front wall's hole for it |
-| `ring_d`, `ring_len` | 20, 7 | The lens's wide front ring. It sits outside the pod. |
-| `lens_len` | 20 | Board front face to lens front |
+| `board_w` × `board_h` × `board_t` | 80 × 16.5 × 0.038" | Board length, height and thickness |
+| `baseline` | 2.370" (60.2 mm) | Bezel centre to bezel centre |
+| `bezel_d` | 0.69" (17.5 mm) | The lens bezel: the wide front of the lens holder, which can't be unscrewed |
+| `bezel_len` | 6 mm | Length of the bezel's wide section, back from its front face. It must end ahead of the front wall's inside. |
+| `barrel_d` | 13 mm | The slimmer holder behind the bezel, down to the board. At most 13.6 mm, or the LED board's ends hit it. |
+| `glass_d` | 0.585" (14.9 mm) | The lens glass in the bezel's face. The guard's lip stays outside it. |
+| `bezel_reach` | 0.935" (23.7 mm) | Bezel front to the board's back face |
+| `bezel_proud` | 0.165" (4.2 mm) | How far the bezels stand ahead of the pod's front face |
+| `press_zone` | 0.160" (4.1 mm) | Part-free strip on the board's back at each short end, where the cover presses |
 | `back_clear` | 7 | Behind the board: its parts, the solder joints and the cable |
 | `pads_z` | 4.5 | The USB pad row's height above the board's bottom edge |
 | `monitor_r` | 1800 | Your monitor's curve radius: 1000 for 1000R, 1500 for 1500R, 0 for flat |
 
-The model's checks fail if the values don't fit together:
-- the hole must pass the barrel but stay smaller than the holder;
-- the rings must clear the front wall and stay inside the pod's width.
+The model's checks fail if the values don't fit together. For example:
+- the lip must clear the glass and the lenses' corner rays, and still lap the bezel's face;
+- the LED board must clear the barrels, and the guards the outer IR LEDs;
+- the pressers must stay inside the part-free strips.
 
 ## Lenses
 
-The lens front rings are about 20 mm across, wider than the board is tall. So they sit outside the pod, 8 mm proud of its front face.
+The lenses are fixed in their holders. Each holder is a slim barrel standing on the board, with a wide 0.69" bezel at its front.
 
-The front wall bears on the four lens holders' front faces, and each lens's narrower barrel passes through a 14 mm hole.
+- **Bores:** the bezels pass through 17.9 mm bores in the front wall and stand 0.165" ahead of it.
+- **Guards:** a printed ring round each bezel protects it. It stands 1.6 mm ahead of the bezel's face.
+- **Lip:** each guard has a tapered lip over the bezel's front face. It laps the face by 1 mm, outside the glass, and opens forward at 45° so it doesn't cut into the view (the lenses see 39.5° off axis in the corners). The lips stop the board going forward.
+- **Pressers:** two pressers on the cover push the board forward by its ends, inside the 0.160" strips that have no parts. That holds the bezels against the lips.
 
 ## IR LEDs
 
 Four 850 nm LEDs (Vishay **TSHG6400**, 5 mm, ±27° beam) sit in the front wall between the lenses. They light your face for the tracker in a dark room.
 
-They're soldered to the [IR LED and power board](../led-board/README.md). That board sits on two pegs on the front wall's inside, between the lens holders and right behind the LEDs' flanges. It does three things:
+A raised rectangular bezel runs across the front between the two lens guards. Its face is level with the base of the LEDs' domes, so it wraps their bodies: they light forward but not sideways. The guards stand a little ahead of the domes' tips, so the lenses don't see the LEDs' side light.
+
+The LEDs are soldered to the [IR LED and power board](../led-board/README.md). That board sits on two pegs on the front wall's inside, between the lens holders' barrels and right behind the LEDs' flanges. It does three things:
 - It drives the LEDs at a set current: 60 mA per string as built.
-- It carries a green power light, which shows through a 3.1 mm hole between the middle LEDs.
+- It carries a green power light. The light sits inset, 0.9 mm below the LED bezel's face, in a 3.1 mm hole between the middle LEDs, with a countersink so it shows from the side.
 - It switches the camera's power with a button on its top edge. A plunger through the pod's top wall presses that button.
 
 The camera is off whenever the green light is off.
@@ -89,14 +99,14 @@ The STLs are in `stl/`. All parts print in PLA or PETG.
 The parts take up 180 × 180 mm, centred on a 220 mm bed. `python make_3mf.py --bed 256` repacks them for another bed size.
 
 ![The parts on one plate](img/plate.png)
- The round cross holes in the frame (kickstand bore), yoke (cheek holes) and case (knob bore, pin socket) need supports; nothing else does.
+ The round cross holes in the frame (kickstand bore), yoke (cheek holes) and case (knob bore, pin socket) need supports. The case prints face up, its open back on the bed, so it also needs supports in the bay under the front wall and under the guards' lips; supports from the build plate reach all of them. Nothing else needs supports.
 
 | Part | Orientation | Notes |
 |---|---|---|
 | `frame` | Top face down | Hooks 110 mm apart on the monitor's curve; 4 blind dowel holes in the pad's top; kickstand lugs underneath; support the kickstand bore |
 | `yoke` | Bridge down | Four blind dowel holes in the bridge's base, opening onto the bed; support the two cheek holes |
 | `dowel` | On end | Print 4. 4 mm × 8.9 mm pins with chamfered ends. |
-| `case` | Front face down | Support the knob bore and the pin socket |
+| `case` | Face up, open back down | Support the bay under the front wall, the guards' lips, the knob bore and the pin socket |
 | `cover` | Outer face down | 4 × M2 × 8 countersunk screws; the cable groove is in its bottom edge |
 | `pin` | Head down | Right pivot. It goes through the right cheek's round hole and is glued into the case. |
 | `kickstand` | Flat | Add felt or rubber in the foot recess |
@@ -121,13 +131,12 @@ The case and cover meet on square edges. Only their outside edges are rounded.
 5. Lower the LED board over their leads and onto its two pegs, so it rests on the flanges. Square pads ("K") take the cathodes. Solder the leads from the back, trim them to 1.5 mm or less, and put a dab of glue on each peg.
 6. Solder the flat cable's other end to the camera board's four holes.
 7. Drop a nut into its pocket inside the case's left wall.
-8. Unscrew both lenses from their holders, then lay the camera board in from the back. The holders go against the front wall, and the wires run under the camera board's bottom edge.
-9. Fit the cover with its 4 screws. Its two pressers push on the board's ends. Snap the cable into the groove.
-10. Screw the lenses back in through the front and focus them.
-11. Set the case between the cheeks, lined up with their holes.
-12. Push the pin through the right cheek's round hole into the case's socket, with a little glue on the pin's tip only.
-13. Screw the tilt knob through the left cheek into the nut.
-14. For the kickstand, put the other nut in the right lug's pocket, the kickstand between the lugs, and the kick knob through from the left.
+8. Slide the camera board in from the back, bezels first, until the bezels stop on the guards' lips. The wires run under the camera board's bottom edge.
+9. Fit the cover with its 4 screws. Its two pressers push on the board's ends and hold the bezels against the lips. Snap the cable into the groove.
+10. Set the case between the cheeks, lined up with their holes.
+11. Push the pin through the right cheek's round hole into the case's socket, with a little glue on the pin's tip only.
+12. Screw the tilt knob through the left cheek into the nut.
+13. For the kickstand, put the other nut in the right lug's pocket, the kickstand between the lugs, and the kick knob through from the left.
 
 The pivot is a separate pin because the yoke is one rigid piece. A stub moulded on the case could only enter a closed hole if the case slid 6 mm sideways, and the other cheek is in the way.
 
@@ -135,12 +144,12 @@ If the board rattles, put a little foam tape on the pressers.
 
 ## Geometry (from `part="checks"`)
 
-- **Pod:** 102.8 wide × 22.6 deep × 22.8 tall. The lens fronts stand 8 mm ahead of it, and the LED domes 5.6 mm.
-- **Lenses:** 38.8 mm above the monitor top. The pod's face is 21.5 mm behind the monitor's front edge, so the lens fronts are 13.5 mm behind it.
+- **Pod:** 102.8 wide × 28.6 deep × 23.2 tall. Ahead of its face: the LED bezel 3.1 mm, the bezels 4.2 mm, the LED domes 5.6 mm and the guards 5.8 mm.
+- **Lenses:** 60.2 mm apart, 38.5 mm above the monitor top. The pod's face is 21.5 mm behind the monitor's front edge, so the lens fronts are 17.3 mm behind it.
 - **Tilt:** −15° to +15°.
-  - The lowest view ray clears the frame's front edge by 17.9° at −15°.
-  - The pod clears the yoke's bridge by 5.1 mm.
-- **Weight:** the camera's centre of gravity sits 32.8 mm behind the monitor's front edge. That is behind the back of any top up to 30 mm thick, which keeps the hooks loaded; thicker tops still work, with less margin.
+  - The lowest view ray clears the frame's front edge by 13° at −15°.
+  - The pod clears the yoke's bridge by 6.5 mm.
+- **Weight:** the camera's centre of gravity sits 35.8 mm behind the monitor's front edge. That is behind the back of any top up to 30 mm thick, which keeps the hooks loaded; thicker tops still work, with less margin.
 - **Monitor fit:** tops up to 35 mm thick with a vertical back, or 31.5 mm with a back leaning 15°.
 - **Curve:** on an 1800R monitor the frame's front edge comes 0.84 mm forward at the hooks.
 

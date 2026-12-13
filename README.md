@@ -72,15 +72,15 @@ Everything prints in PLA or PETG without supports, apart from a few round cross 
 
 From front to back:
 
-1. **Lenses:** the camera's lenses screw in through the pod's front wall. Their wide front rings sit outside the pod.
-2. **Front wall:** four IR LEDs and the green power light push through it from inside. Their flanges stop against the wall.
+1. **Lens guards:** the camera's fixed lens bezels pass through the front wall and stand 0.165" ahead of it, each inside a printed guard ring. A tapered lip on each guard laps the bezel's face outside the glass and stops the board going forward.
+2. **Front wall:** four IR LEDs and the green power light push through it from inside. Their flanges stop against the wall. A raised bezel between the guards wraps the IR LEDs up to their domes, so they light forward but not sideways; the green light sits inset in it.
 3. **[LED / power board](hardware/led-board/README.md):** sits on two pegs on the wall's inside, right behind the LED flanges, with the LED leads soldered through it. A side-push switch on its top edge sits under the **power button plunger**, which pokes up through the pod's top wall.
-4. **Camera board:** its lens holders bear on the front wall. Wires run under its bottom edge to the LED board.
-5. **Cover:** four countersunk M2 × 8 screws. Two pressers on its inside hold the camera board against the front wall. The USB cable snaps into a groove in its bottom edge.
+4. **Camera board:** its bezels bear on the guards' lips. Wires run under its bottom edge to the LED board.
+5. **Cover:** four countersunk M2 × 8 screws. Two pressers on its inside push the camera board forward by its part-free ends. The USB cable snaps into a groove in its bottom edge.
 
 ![Inside the pod with the cover off](docs/images/inside.png)
 
-The full parts list, print orientations, gluing and the 14 assembly steps are in [hardware/mount/README.md](hardware/mount/README.md).
+The full parts list, print orientations, gluing and the 13 assembly steps are in [hardware/mount/README.md](hardware/mount/README.md).
 
 ### Bill of materials
 

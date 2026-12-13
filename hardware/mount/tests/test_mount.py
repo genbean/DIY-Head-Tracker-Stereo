@@ -98,6 +98,19 @@ def test_wires_fit_under_camera_board():
     assert len(rows) == 1 and rows[0]["gap"] >= 0 and rows[0]["apart"] > 0, rows
 
 
+def test_camera_fits_guards():
+    """The measured camera: bezels 0.165" proud of the pod, 0.935" from their fronts to the board's back; the
+    guards' lips lap the bezels' faces but stay outside the glass; the cover presses inside the board's
+    0.160" part-free ends; the green light sits inset and the IR LEDs' domes stand clear of the LED bezel."""
+    rows = checks("camera")
+    assert len(rows) == 1, rows
+    c = rows[0]
+    assert abs(c["proud"] - 0.165 * 25.4) < 0.01 and abs(c["reach"] - 0.935 * 25.4) < 0.01, c
+    assert c["lap"] >= 0.8 and c["glass_clear"] > 0, c
+    assert c["press_in"] <= 0.160 * 25.4 - 0.3, c
+    assert c["ind_inset"] > 0.3 and abs(c["dome"] - 2.45) < 0.01, c
+
+
 @pytest.mark.parametrize("part", ["frame", "yoke", "case", "cover", "pin", "dowel", "kickstand", "knob_tilt", "knob_kick", "nut",
                                   "plunger"])
 def test_parts_render(part):

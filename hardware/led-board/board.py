@@ -34,7 +34,10 @@ E24 = {round(m * 10 ** k, 6) for k in range(0, 7) for m in (
 SENSE_OHMS = {40: 15.0, 60: 10.0, 90: 6.8}   # R3/R4, by setting (mA); 60 as delivered
 
 # ---- geometry shared with hardware/mount/camera.scad ----
-BOARD_W = 46.0
+# The camera's lens bezels (0.69" across, 2.370" apart) slide forward past the board's ends as the camera
+# goes into the pod, so the board stops 0.5 mm short of them: 2 * (30.099 - 8.763 - 0.5) = 41.67 mm.
+# The first boards were 46 mm wide, with copper too near their ends to trim; README.md says how to fit one.
+BOARD_W = 41.6
 BOARD_H = 16.0
 LED_X = (-17, -7, 7, 17)     # camera.scad led_x: D1..D4
 IND_X = 0                    # green indicator, between the middle IR LEDs
@@ -295,15 +298,17 @@ PLACE: dict[str, tuple[float, float, float]] = {
     # its reference fits between it and D4's pads)
     "U1": (-7.3, -2.3, 0), "U2": (-5.3, -6.0, 0),
     "C5": (-9.35, -6.55, 0), "R12": (-13.3, -6.55, 180), "C4": (-17.3, -6.55, 0),
-    "C3": (-12.25, -3.0, 0), "R13": (-16.15, -3.15, 0), "C6": (-20.1, -3.0, 0),
+    "C3": (-12.25, -3.0, 0), "R13": (-16.15, -3.15, 0), "C6": (-19.6, -2.8, 90),
     "C1": (-6.6, 2.2, 0), "R14": (-0.3, 2.9, 270),
     # ESD protector between the USB pair's arches, right of R14: D- through its top row, D+ its bottom
     "U3": (4.6, 2.45, 0),
     # string 1 (top right): pass transistor's tab over D1's cathode; R3 a little low, so Q2's reference
     # fits above it
-    "Q1": (18.85, -4.3, 270), "Q2": (14.25, -6.25, 180), "R1": (11.25, -5.5, 90), "R3": (14.25, -2.7, 0),
+    # (Q1 and Q3 sit 0.35 and 1.4 mm in from where they were on the 46 mm board; Q2 and R2 stand upright
+    # to make room for them)
+    "Q1": (18.5, -4.3, 270), "Q2": (13.98, -6.0, 90), "R1": (11.2, -5.5, 90), "R3": (14.0, -2.6, 0),
     # string 2 (bottom left)
-    "Q3": (-19.9, 4.25, 90), "Q4": (-13.95, 6.2, 0), "R2": (-15.41, 3.1, 180), "R4": (-11.6, 3.1, 180),
+    "Q3": (-18.5, 4.25, 90), "Q4": (-13.9, 6.2, 0), "R2": (-14.9, 2.55, 270), "R4": (-11.6, 3.1, 180),
 }
 for _ref, (_x, _y, _r) in PLACE.items():
     _BY_REF[_ref].x, _BY_REF[_ref].y, _BY_REF[_ref].rot = _x, _y, _r
@@ -347,8 +352,8 @@ TRACKS: list[tuple[str, str, float, list[tuple[float, float]]]] = [
     # power switch
     ("GATE", "B.Cu", _W_SIG, [P("R10", "2"), P("Q5", "1"), P("C2", "1")]),
     ("CAM_5V", "B.Cu", _W_PWR, [P("Q5", "3"), P("D2", "2")]),
-    ("LED_MID1", "B.Cu", _W_SIG, [P("R1", "1"), (11.25, -3.0)]),
-    ("LED_MID1", "F.Cu", _W_SIG, [(11.25, -3.0), (11.25, -1.9)]),
+    ("LED_MID1", "B.Cu", _W_SIG, [P("R1", "1"), (11.2, -3.0)]),
+    ("LED_MID1", "F.Cu", _W_SIG, [(11.2, -3.0), (11.2, -1.9)]),
     # camera rail on the front: J3 and the three LED anodes it feeds
     ("CAM_5V", "F.Cu", 0.6, [P("J3", "1"), (10.16, 2.2), (-5.73, 2.2), P("D3", "2")]),
     ("CAM_5V", "F.Cu", 0.6, [P("D2", "2"), (8.27, 2.2)]),
@@ -361,8 +366,8 @@ TRACKS: list[tuple[str, str, float, list[tuple[float, float]]]] = [
     # SW1's second pad 1 (joined to the first inside the switch, wired too so the netlist matches)
     ("BTN", "B.Cu", _W_SIG, [P("SW1", "1", 1), (2.3, -5.1)]),
     ("CLK", "B.Cu", _W_SIG, [P("U2", "4"), (-5.6, -4.2), P("U1", "1")]),
-    ("CLR_N", "B.Cu", _W_SIG, [P("U1", "6"), (-10.3, -1.975), (-10.6, -1.65), (-19.06, -1.65),
-                               (-19.06, -2.5)]),
+    ("CLR_N", "B.Cu", _W_SIG, [P("U1", "6"), (-10.3, -1.975), (-10.6, -1.65), (-19.6, -1.65),
+                               P("C6", "1")]),
     ("CLR_N", "B.Cu", _W_SIG, [(-15.15, -1.65), P("R13", "1")]),
     ("LATCH_QN", "B.Cu", _W_SIG, [P("U1", "2"), (-4.4, -2.625), (-4.4, -1.975), P("U1", "3")]),
     ("LATCH_QN", "B.Cu", _W_SIG, [(-4.4, -2.3), (4.6, -2.3), P("R10", "1")]),
@@ -373,21 +378,23 @@ TRACKS: list[tuple[str, str, float, list[tuple[float, float]]]] = [
     ("GND", "B.Cu", _W_SIG, [P("R14", "2"), (0.9, 3.9)]),
     # string 1: D2 -> D1 on the front, driver top right
     ("LED_MID1", "F.Cu", _W_LED, [P("D2", "1"), (5.73, -1.9), (15.73, -1.9), P("D1", "2")]),
-    ("PASS_C1", "B.Cu", _W_PWR, [(18.85, -2.8), P("D1", "1")]),
-    ("PASS_B1", "B.Cu", _W_SIG, [P("R1", "2"), (12.0, -6.25), P("Q1", "1")]),
-    ("SENSE1", "B.Cu", _W_SIG, [P("Q2", "1"), (15.25, -4.3), P("R3", "1"), (16.55, -3.0)]),
-    ("SENSE1", "F.Cu", _W_SIG, [(16.55, -3.0), (21.85, -3.0), (21.85, -4.6)]),
-    ("SENSE1", "B.Cu", _W_SIG, [(21.85, -4.6), P("Q1", "3")]),
-    ("GND", "B.Cu", _W_SIG, [P("Q2", "2"), (14.9, -7.35)]),
+    ("PASS_C1", "B.Cu", _W_PWR, [(18.5, -2.8), P("D1", "1")]),
+    ("PASS_B1", "B.Cu", _W_SIG, [P("R1", "2"), (11.95, -6.25), (13.98, -6.25), P("Q1", "1")]),
+    ("PASS_B1", "B.Cu", _W_SIG, [(13.98, -6.25), P("Q2", "3")]),
+    ("SENSE1", "B.Cu", _W_SIG, [P("Q2", "1"), P("R3", "1"), (16.55, -3.0)]),
+    # over to the front and back again, round Q1's tab, then up the strip between the tab and the edge
+    ("SENSE1", "F.Cu", _W_SIG, [(16.55, -3.0), (20.0, -3.0)]),
+    ("SENSE1", "B.Cu", _W_SIG, [(20.0, -3.0), P("Q1", "3")]),
+    ("GND", "B.Cu", _W_SIG, [P("Q2", "2"), P("R3", "2")]),
     ("GND", "B.Cu", _W_SIG, [P("R3", "2"), (12.3, -3.0)]),
     # string 2: D3 -> D4 on the back, driver bottom left
-    ("LED_MID2", "B.Cu", _W_LED, [P("D3", "1"), (-9.3, 1.85), (-16.41, 1.85), P("R2", "1")]),
-    ("LED_MID2", "B.Cu", _W_LED, [P("D4", "2"), (-15.73, 1.85)]),
-    ("PASS_C2", "B.Cu", _W_PWR, [(-19.9, 2.5), P("D4", "1")]),
-    ("PASS_B2", "B.Cu", _W_SIG, [P("R2", "2"), (-14.41, 6.2), P("Q3", "1")]),
+    ("LED_MID2", "B.Cu", _W_LED, [P("D3", "1"), (-9.3, 1.85), (-15.73, 1.85), P("D4", "2")]),
+    ("LED_MID2", "B.Cu", _W_LED, [(-14.9, 1.85), P("R2", "1")]),
+    ("PASS_C2", "B.Cu", _W_PWR, [(-18.5, 2.5), P("D4", "1")]),
+    ("PASS_B2", "B.Cu", _W_SIG, [P("R2", "2"), (-14.9, 6.2), P("Q3", "1")]),
     ("SENSE2", "B.Cu", _W_SIG, [P("Q4", "1"), (-12.6, 4.4), P("R4", "1")]),
-    ("SENSE2", "F.Cu", _W_SIG, [(-12.6, 4.4), (-21.5, 4.4), (-22.1, 5.0)]),
-    ("SENSE2", "B.Cu", _W_SIG, [(-22.1, 5.0), P("Q3", "3")]),
+    ("SENSE2", "F.Cu", _W_SIG, [(-12.6, 4.4), (-20.0, 4.4)]),
+    ("SENSE2", "B.Cu", _W_SIG, [(-20.0, 4.4), P("Q3", "3")]),
     ("GND", "B.Cu", _W_SIG, [P("Q4", "2"), (-11.95, 7.35)]),
     ("GND", "B.Cu", _W_SIG, [P("R4", "2"), (-9.7, 2.75)]),
 ]
@@ -406,7 +413,7 @@ SILK: list[tuple[str, float, float, bool, float, float]] = [
     ("K", P("D4", "1")[0], 1.6, True, 1.0, 0),
     ("K", P("D5", "1")[0], -1.6, True, 1.0, 0),
     # title along the front's top edge, either side of the button's locating holes
-    ("STEREO HEAD TRACKER", -12.95, -6.9, False, 1.0, 0), ("IR LED BOARD", 12.6, -6.9, False, 1.0, 0),
+    ("STEREO HEAD TRACKER", -11.85, -6.9, False, 1.0, 0), ("IR LED BOARD", 12.6, -6.9, False, 1.0, 0),
 ]
 
 # Reference designators on the silkscreen, 1.0 mm text on the part's own side: ref: (x, y, rotation), the
@@ -416,31 +423,32 @@ SILK: list[tuple[str, float, float, bool, float, float]] = [
 # any part outline under a reference, and DRC checks them against pads, holes and other text.
 REF_TEXT: dict[str, tuple[float, float, float]] = {
     # front: the LEDs
-    "D1": (16.3, -3.55, 0), "D2": (3.75, -3.55, 0), "D3": (-10.7, -3.55, 0), "D4": (-20.7, -3.55, 0),
+    "D1": (16.3, -3.55, 0), "D2": (3.75, -3.55, 0), "D3": (-10.7, -3.55, 0), "D4": (-16.4, -3.55, 0),
     "D5": (-2.2, 2.6, 0),
     # back, string 1 and the power switch
-    "Q1": (21.05, -2.4, 0), "Q2": (13.35, -4.15, 0), "R1": (11.45, -2.6, 90), "R3": (13.95, -0.7, 90),
+    "Q1": (18.5, -1.6, 0), "Q2": (15.6, -6.85, 0), "R1": (11.4, -2.6, 90), "R3": (13.95, -0.7, 90),
     "Q5": (9.97, -1.7, 90), "C2": (5.27, -7.1, 0), "R10": (3.8, -4.7, 90), "SW1": (2.3, -3.09, 90),
     # back, the latch
-    "U1": (-3.5, -0.3, 0), "U2": (-3.2, -3.8, 0), "C3": (-11.15, -4.5, 0), "C4": (-20.3, -7.15, 0),
-    "C5": (-8.75, -5.05, 0), "C6": (-21.6, -4.5, 0), "R12": (-14.1, -5.05, 0), "R13": (-16.65, -1.65, 0),
+    "U1": (-3.5, -0.3, 0), "U2": (-3.2, -3.8, 0), "C3": (-11.15, -4.5, 0), "C4": (-16.6, -4.9, 0),
+    "C5": (-8.75, -5.05, 0), "C6": (-19.6, -5.2, 0), "R12": (-14.1, -5.05, 0), "R13": (-16.65, -1.65, 0),
     # back, USB, indicator and string 2
     "C1": (-3.6, 3.1, 0), "U3": (3.5, 0.35, 0), "R14": (-2.8, 1.7, 0),
-    "Q3": (-22.1, 1.75, 90), "Q4": (-15.85, 4.8, 0), "R2": (-14.01, 1.1, 90), "R4": (-10.1, 1.1, 90),
+    "Q3": (-19.9, -0.2, 90), "Q4": (-15.45, 5.0, 0), "R2": (-14.0, -0.15, 90), "R4": (-10.1, 1.1, 90),
 }
 
 VIAS: list[tuple[str, float, float]] = [
     ("VBUS", -3.5, -1.2), ("VBUS", 10.0, -3.4), ("VBUS", -9.6, -4.6), ("VBUS", -12.3, -4.6),
     ("VBUS", -17.15, -4.6),
-    ("BTN", -15.28, -5.5), ("BTN", -2.95, -5.5), ("BTN", 2.3, -5.1), ("LED_MID1", 11.25, -3.0),
-    ("SENSE1", 16.55, -3.0), ("SENSE1", 21.85, -4.6),
-    ("SENSE2", -12.6, 4.4), ("SENSE2", -22.1, 5.0),
-    ("GND", -4.4, -0.9), ("GND", 0.0, -3.4), ("GND", 0.9, 3.9), ("GND", 14.9, -7.35), ("GND", 12.3, -3.0),
+    ("BTN", -15.28, -5.5), ("BTN", -2.95, -5.5), ("BTN", 2.3, -5.1), ("LED_MID1", 11.2, -3.0),
+    ("SENSE1", 16.55, -3.0), ("SENSE1", 20.0, -3.0),
+    ("SENSE2", -12.6, 4.4), ("SENSE2", -20.0, 4.4),
+    ("GND", -4.4, -0.9), ("GND", 0.0, -3.4), ("GND", 0.9, 3.9), ("GND", 12.3, -3.0),
     ("GND", -11.95, 7.35), ("GND", -9.7, 2.75),
     ("CAM_5V", 2.3, 2.45), ("GND", 7.0, 3.25),      # U3's, onto the front's camera rail and GND pour
     # the latch capacitors' patches of back pour (C3, C4 and C6's, and C5's), which the VBUS and BTN
     # tracks fence off: down to the front pour, above where VBUS and BTN cross it
     ("GND", -19.3, -5.5), ("GND", -11.15, -6.9),
-    # stitching vias placed by hand in KiCad, in the back pour between string 2's parts and D3/D4
-    ("GND", -18.0, 2.2), ("GND", -14.1, 1.1), ("GND", -10.2, 1.06066),
+    # stitching vias placed by hand in KiCad, in the back pour between string 2's parts and D3/D4. The
+    # first two moved for the 41.6 mm board, from (-18.0, 2.2) and (-14.1, 1.1), which Q3 and R2 now cover.
+    ("GND", -20.0, 1.3), ("GND", -13.6, 1.1), ("GND", -10.2, 1.06066),
 ]

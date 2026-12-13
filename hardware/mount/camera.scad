@@ -133,7 +133,8 @@ wire_gap   = 1.5;    // under the camera board: the USB wires and the flat cable
 /* ---- IR LED and power board (hardware/led-board; board.py holds the originals, tests check they agree) ---- */
 // It sits between the front wall and the camera board, between the lens holders, on two pegs moulded on
 // the wall's inside. The LEDs stand on its front; its parts and wire pads are on its back.
-ledb_w     = 46;     // board.py BOARD_W
+ledb_w     = 41.6;   // board.py BOARD_W: the bezels slide past its ends as the camera goes in (the first boards
+                     // were 46 mm: they go in with the camera instead, see the assembly steps in README.md)
 ledb_h     = 16;     // board.py BOARD_H; centred on the optical axis
 ledb_t     = 1.6;
 ledb_parts = 1.5;    // its back-side parts and trimmed leads, behind the board
@@ -374,6 +375,9 @@ assert(cz_o + guard_r < cz_top - 0.5 && cz_o - guard_r > 0.5, "guards stick out 
 assert(min([for (p = concat(peg_x, [ind_x]), x = led_x) abs(p - x)]) >= led_flange / 2 + max(peg_d, ind_hole) / 2 + 0.5,
        "a peg or the power light runs into an IR LED's flange");
 assert(ledb_w / 2 <= baseline / 2 - barrel_d / 2 - 0.5, "LED board runs into the lens holders");
+// the camera goes in from the back with the LED board already on its pegs, so the bezels' wide section
+// passes the board's ends on its way to the front wall
+assert(ledb_w / 2 <= baseline / 2 - bezel_d / 2 - 0.5, "the bezels catch the LED board's ends as the camera goes in");
 assert(ledb_top < cav_top - 0.3 && cz_o - ledb_h / 2 > cz_f + 0.3, "LED board doesn't fit the bay's height");
 assert(abs(btn_x) + btn_hole / 2 < cav_w / 2 - 1 && abs(btn_x) + plunger_flange[0] / 2 + 0.3 < cov_sx - pilot_d / 2 - 1,
        "button hole runs into a cover screw or the side walls (and the tilt bore in them)");

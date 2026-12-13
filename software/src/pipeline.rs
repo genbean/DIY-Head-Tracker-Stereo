@@ -185,6 +185,8 @@ pub struct Shared {
     /// Set when the worker has swapped the lens halves itself; the GUI copies it into the
     /// settings it saves (and clears it).
     pub swap_lr: Option<bool>,
+    /// Key and mouse output to games.
+    pub keys: crate::keymouse::runner::Status,
 }
 
 impl Default for Shared {
@@ -213,6 +215,7 @@ impl Default for Shared {
             provider_note: String::new(),
             recenters: 0,
             swap_lr: None,
+            keys: Default::default(),
         }
     }
 }
@@ -386,6 +389,9 @@ struct Worker {
     lens_next: Instant,
     /// The lens halves have been swapped automatically once this run (never flip-flop).
     auto_swapped: bool,
+    /// Key and mouse output to games, and when it last ran.
+    keys: crate::keymouse::runner::Runner,
+    keys_at: Instant,
 }
 
 impl Worker {
@@ -439,6 +445,8 @@ impl Worker {
             lens_tries: 0,
             lens_next: Instant::now(),
             auto_swapped: false,
+            keys: crate::keymouse::runner::Runner::new(),
+            keys_at: Instant::now(),
         }
     }
 
@@ -454,6 +462,7 @@ impl Worker {
     fn run(mut self, rx: Receiver<Cmd>) {
         self.apply_output_settings();
         crate::hotkey::set_binding(self.settings.recenter_binding);
+        crate::hotkey::set_toggle_binding(self.settings.keymouse.toggle_binding);
         self.load_tracker();
         self.start_source();
         loop {
@@ -496,6 +505,10 @@ impl Worker {
             if let Some(f) = frame {
                 self.process(f);
             }
+            // no frames (camera stalled, models loading...): let go of any keys held
+            if self.keys_at.elapsed() > Duration::from_millis(250) {
+                self.key_output(None);
+            }
         }
     }
 
@@ -516,6 +529,7 @@ impl Worker {
                 self.settings = s;
                 self.apply_output_settings();
                 crate::hotkey::set_binding(self.settings.recenter_binding);
+                crate::hotkey::set_toggle_binding(self.settings.keymouse.toggle_binding);
                 if reload {
                     self.tracker = None;
                     self.load_tracker();
@@ -805,7 +819,10 @@ impl Worker {
         let (dl, dr) = (Arc::new(half(&f.left)), Arc::new(half(&f.right)));
         match self.mode {
             Mode::Tracking => self.track(&f),
-            Mode::Calibration => self.calibration_frame(&f),
+            Mode::Calibration => {
+                self.key_output(None);
+                self.calibration_frame(&f)
+            }
         }
         // frame rate of processed frames
         self.fps_window.1 += 1;
@@ -832,7 +849,15 @@ impl Worker {
         (self.repaint)();
     }
 
+    /// Key and mouse output for the pose this frame (None: head not tracked, keys let go).
+    fn key_output(&mut self, pose: Option<[f64; 6]>) {
+        self.keys_at = Instant::now();
+        let st = self.keys.update(&self.settings.keymouse, pose.as_ref());
+        self.sh().keys = st;
+    }
+
     fn hold_output(&mut self) {
+        self.key_output(None);
         let mapped = self.send_outputs();
         let game = self.game.as_ref().and_then(|g| g.game().cloned());
         let mut sh = self.sh();
@@ -972,6 +997,7 @@ impl Worker {
             self.lost_frames += 1;
         }
         let out = self.last_out;
+        self.key_output(raw.is_some().then_some(out));
         let mapped = self.send_outputs();
         let game = self.game.as_ref().and_then(|g| g.game().cloned());
         let latency = f.arrived.elapsed().as_secs_f64() * 1e3;

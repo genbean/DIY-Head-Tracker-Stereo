@@ -282,7 +282,7 @@ fn output(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn recenter_key(app: &mut App, ui: &mut egui::Ui) {
-    let App { settings: s, learning_key, .. } = app;
+    let App { settings: s, learning_key, learn, .. } = app;
     card(ui, "Recenter key", |ui| {
         form(ui, "key", LABEL_W, |ui| {
             row(ui, "Key or mouse button", |ui| {
@@ -296,6 +296,7 @@ fn recenter_key(app: &mut App, ui: &mut egui::Ui) {
                 } else if ui.button("Set...").clicked() {
                     stereo_headtracker::hotkey::begin_learning();
                     *learning_key = true;
+                    *learn = None;
                 }
                 if s.recenter_binding.is_some() && !*learning_key && ui.button("Clear").clicked() {
                     s.recenter_binding = None;

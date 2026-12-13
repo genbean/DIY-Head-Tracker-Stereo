@@ -12,6 +12,7 @@ pub mod mapping;
 pub mod net;
 pub mod pose;
 pub mod hotkey;
+pub mod keymouse;
 pub mod output;
 pub mod pipeline;
 pub mod settings;

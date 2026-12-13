@@ -49,6 +49,38 @@ Axes (opentrack's convention): X+ right, Y+ up, Z+ back. Yaw+ turns right, pitch
 
 64-bit games only.
 
+## Game keys (games without head tracking)
+
+[src/keymouse/](src/keymouse/) turns head movements into key presses and mouse movement, for games
+that don't read TrackIR / freetrack: lean with a head tilt, crouch by lowering the head, free look by turning.
+
+- **Rules** ([mod.rs](src/keymouse/mod.rs)): axis, direction, point and margin (hysteresis), key, Hold or Tap.
+  Two rules may share a key; it stays down while either is past its point. Tap rules queue their taps, so
+  a quick duck-and-up still sends both presses a toggle-crouch game needs.
+- **Free look**: head yaw and pitch past a dead zone move the mouse by counts per degree. The fraction left over
+  carries to the next frame. Optionally only while a key or mouse button is held; the head position at the press is the start.
+- **Profiles per game**: each lists program file names (`game-win64-shipping.exe`). The profile is picked whenever
+  that program's window is in front, checked every 250 ms ([runner.rs](src/keymouse/runner.rs)). No match, nothing sent.
+  "Add game" offers the programs recently in front. The FPS preset is Q / E on ±15° roll and C below −6 cm.
+- **Always let go**: all keys are released when tracking is lost, frames stop for 250 ms, the game leaves the
+  front, the profile changes, the Calibration tab is open, output is paused or turned off, or the app exits.
+- **On / off key**: a second global binding in [hotkey.rs](src/hotkey.rs). The hooks ignore injected input,
+  so the app's own key presses never trigger it.
+- **Sending** ([win.rs](src/keymouse/win.rs)): `SendInput` with scan codes, which DirectInput / raw-input games read.
+  A game running as administrator ignores input from a program that isn't; the app detects that and says so.
+- **Anti-cheat** ([anticheat.rs](src/keymouse/anticheat.rs)): before sending, it looks for
+  - anti-cheat processes: Easy Anti-Cheat, BattlEye, EA, FACEIT, PunkBuster, GameGuard, XIGNCODE3, ACE.
+    Riot Vanguard counts only for Riot's games, since it runs all the time;
+  - anti-cheat files in the game's folder and up to three above it, stopping at the library folder:
+    `EasyAntiCheat`, `BattlEye`, `*_BE.exe`, `start_protected_game.exe`, ...
+
+  If it finds any, nothing is sent unless the user ticks "Send even if anti-cheat is found" for that game.
+  Server-side anti-cheat (VAC, for one) can't be seen, and the tab says so.
+- The Game keys tab shows the program in front, the keys held, and which rules are past their point.
+  The preview works while sending is off, to try the rules.
+
+Off by default (Game keys > "Send keys and mouse to games").
+
 ## Update check
 
 [src/update.rs](src/update.rs) keeps the program itself current:
@@ -151,7 +183,7 @@ Settings, calibration and the log are kept in `%APPDATA%\StereoHeadTracker`.
 
 | | |
 |---|---|
-| `cargo test --release --lib` | Unit tests: geometry, LM, checkerboard detector, stereo calibration recovery, calibration guidance, grading and live check, lens order and offset, pose jitter, UDP packet, curves, game key table, update check (version comparison, GitHub answers with the network mocked, install detection) |
+| `cargo test --release --lib` | Unit tests: geometry, LM, checkerboard detector, stereo calibration recovery, calibration guidance, grading and live check, lens order and offset, pose jitter, UDP packet, curves, game keys (hysteresis, hold / tap, release on loss, mouse look, profile matching, anti-cheat detection), game key table, update check (version comparison, GitHub answers with the network mocked, install detection) |
 | `cargo test --release --manifest-path game-dlls/Cargo.toml` | NPClient signature and encryption round trip |
 | `cargo run --release --bin make_testdata` | Renders a synthetic stereo board sequence and a 3D face sequence with ground truth into `testdata/synthetic` |
 | `cargo run --release --bin e2e_test` | Headless end to end test: calibration wizard, then tracking, then UDP. Writes [docs/reports/e2e_synthetic.md](../docs/reports/e2e_synthetic.md) |
@@ -189,3 +221,6 @@ On synthetic data (see the e2e report):
 - How the model handles real faces under 850 nm IR.
 - Real latency and jitter.
 - Each game's axis directions, roll in particular.
+- Game keys in a real game. The rule engine and anti-cheat detection are unit-tested. The process list
+  was read on the live system. Key sending and the foreground-window check were not run while someone was
+  at the desktop.

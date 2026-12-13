@@ -1,5 +1,6 @@
-//! Global recenter key / mouse button through low-level Windows hooks.
-//! The hooks only watch: every event is passed on, so the game still gets the input.
+//! Global keys / mouse buttons through low-level Windows hooks: recenter, and pausing the
+//! key and mouse output. The hooks only watch: every event is passed on, so the game still gets
+//! the input. Input this program sends itself (key and mouse output) is ignored.
 
 use crate::settings::{log, Binding, MouseButton};
 use std::collections::HashSet;
@@ -8,13 +9,15 @@ use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage, KBDLLHOOKSTRUCT, MSG,
+    CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage, KBDLLHOOKSTRUCT, LLKHF_INJECTED, LLMHF_INJECTED, MSG,
     MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_MBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP,
     WM_XBUTTONDOWN,
 };
 
 struct Hooks {
     binding: Mutex<Option<Binding>>,
+    toggle: Mutex<Option<Binding>>,
+    toggles: AtomicU64,
     learning: AtomicBool,
     learned: Mutex<Option<Binding>>,
     presses: AtomicU64,
@@ -26,6 +29,8 @@ fn hooks() -> &'static Hooks {
     static H: OnceLock<Hooks> = OnceLock::new();
     H.get_or_init(|| Hooks {
         binding: Mutex::new(None),
+        toggle: Mutex::new(None),
+        toggles: AtomicU64::new(0),
         learning: AtomicBool::new(false),
         learned: Mutex::new(None),
         presses: AtomicU64::new(0),
@@ -39,10 +44,18 @@ fn fire(b: Binding) {
     if h.learning.load(Ordering::SeqCst) {
         *h.learned.lock().unwrap() = Some(b);
         h.learning.store(false, Ordering::SeqCst);
-    } else if *h.binding.lock().unwrap() == Some(b) {
-        h.presses.fetch_add(1, Ordering::SeqCst);
     } else {
-        return;
+        let recenter = *h.binding.lock().unwrap() == Some(b);
+        let toggle = *h.toggle.lock().unwrap() == Some(b);
+        if recenter {
+            h.presses.fetch_add(1, Ordering::SeqCst);
+        }
+        if toggle {
+            h.toggles.fetch_add(1, Ordering::SeqCst);
+        }
+        if !recenter && !toggle {
+            return;
+        }
     }
     if let Some(f) = h.repaint.lock().unwrap().as_ref() {
         f();
@@ -50,8 +63,8 @@ fn fire(b: Binding) {
 }
 
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
-        let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+    let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
+    if code >= 0 && kb.flags.0 & LLKHF_INJECTED.0 == 0 {
         let msg = wparam.0 as u32;
         let vk = kb.vkCode;
         if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
@@ -68,7 +81,8 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
 }
 
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
+    let injected = code >= 0 && (*(lparam.0 as *const MSLLHOOKSTRUCT)).flags & LLMHF_INJECTED != 0;
+    if code >= 0 && !injected {
         let msg = wparam.0 as u32;
         if msg == WM_MBUTTONDOWN {
             fire(Binding::Mouse(MouseButton::Middle));
@@ -109,6 +123,16 @@ pub fn start(repaint: impl Fn() + Send + 'static) {
 
 pub fn set_binding(b: Option<Binding>) {
     *hooks().binding.lock().unwrap() = b;
+}
+
+/// The key or button that pauses and resumes key and mouse output.
+pub fn set_toggle_binding(b: Option<Binding>) {
+    *hooks().toggle.lock().unwrap() = b;
+}
+
+/// Number of pause / resume presses so far; compare with the last value seen.
+pub fn toggle_presses() -> u64 {
+    hooks().toggles.load(Ordering::SeqCst)
 }
 
 /// Capture the next key or extra mouse button pressed anywhere.

@@ -3,6 +3,7 @@
 
 mod calibration_ui;
 mod curves_ui;
+mod keys_ui;
 mod settings_ui;
 mod tracking_ui;
 mod ui_kit;
@@ -20,6 +21,7 @@ enum Tab {
     Tracking,
     Calibration,
     Curves,
+    Keys,
     Settings,
     Help,
 }
@@ -33,6 +35,9 @@ pub struct App {
     views: view::StereoView,
     show_all_landmarks: bool,
     learning_key: bool,
+    /// Game keys tab: what the next key pressed is for, and the program name being typed.
+    learn: Option<keys_ui::Learn>,
+    new_exe: String,
     devices: Vec<String>,
     shots: Option<ShotPlan>,
     /// Curves tab: axis being edited, negative side, point being dragged.
@@ -84,7 +89,13 @@ impl ShotPlan {
         let steps = if only_calib {
             vec![(Tab::Calibration, first, "calibration")]
         } else {
-            vec![(Tab::Tracking, first, "tracking"), (Tab::Curves, 1.5, "curves"), (Tab::Settings, 1.5, "settings"), (Tab::Help, 1.0, "help")]
+            vec![
+                (Tab::Tracking, first, "tracking"),
+                (Tab::Curves, 1.5, "curves"),
+                (Tab::Keys, 1.5, "game_keys"),
+                (Tab::Settings, 1.5, "settings"),
+                (Tab::Help, 1.0, "help"),
+            ]
         };
         Some(ShotPlan { dir, steps, idx: 0, since: Instant::now(), requested: false, auto_calibrate: only_calib })
     }
@@ -113,6 +124,8 @@ impl App {
             views: view::StereoView::default(),
             show_all_landmarks: false,
             learning_key: false,
+            learn: None,
+            new_exe: String::new(),
             devices: Vec::new(),
             shots,
             curve_axis: 3,
@@ -430,7 +443,14 @@ impl App {
         ui.horizontal(|ui| {
             ui.heading(APP_NAME);
             ui.separator();
-            for (t, name) in [(Tab::Tracking, "Tracking"), (Tab::Calibration, "Calibration"), (Tab::Curves, "Curves"), (Tab::Settings, "Settings"), (Tab::Help, "Help")] {
+            for (t, name) in [
+                (Tab::Tracking, "Tracking"),
+                (Tab::Calibration, "Calibration"),
+                (Tab::Curves, "Curves"),
+                (Tab::Keys, "Game keys"),
+                (Tab::Settings, "Settings"),
+                (Tab::Help, "Help"),
+            ] {
                 if ui.selectable_value(&mut self.tab, t, RichText::new(name).size(15.0)).clicked() {
                     let mode = if t == Tab::Calibration { Mode::Calibration } else { Mode::Tracking };
                     self.send(Cmd::SetMode(mode));
@@ -522,6 +542,7 @@ impl eframe::App for App {
                 self.learning_key = false;
             }
         }
+        keys_ui::take_learned(self);
         egui::Panel::top("top").show(ui, |ui| {
             ui.add_space(4.0);
             self.top_bar(ui);
@@ -536,6 +557,7 @@ impl eframe::App for App {
             Tab::Tracking => tracking_ui::show(self, ui),
             Tab::Calibration => calibration_ui::show(self, ui),
             Tab::Curves => curves_ui::show(self, ui),
+            Tab::Keys => keys_ui::show(self, ui),
             Tab::Settings => settings_ui::show(self, ui),
             Tab::Help => settings_ui::help(ui),
         });

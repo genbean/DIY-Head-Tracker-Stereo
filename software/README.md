@@ -89,6 +89,29 @@ that don't read TrackIR / freetrack: lean with a head tilt, crouch by lowering t
 
 Off by default (Game keys > "Send keys and mouse to games").
 
+## Head position window
+
+A small window that stays on top of other programs and shows where the head is compared with
+where it was at Recenter. Use it to put your chair or posture back instead of recentering.
+
+- It shows a grid in 2 cm steps, ±10 cm, around the head's rotation centre at Recenter. A ring
+  marks "centred", a dot shows the head now, and a bar shows nearer or farther. Behind them is the
+  left lens image, cropped to the grid and mirrored, so moving right moves right.
+  The grid lines up with the image at the Recenter distance.
+- The dot is green inside the "Centred within" distance (2 cm by default), yellow up to twice
+  that, and red beyond. The text says which way you've moved, e.g. "3 cm right, 4 cm farther".
+- It's always on top, borderless, and kept off the taskbar. Clicks go through it to the game.
+  Tick "Drag the window" to move it, anywhere on any screen. Dragging switches "Where" to
+  "Where I drag it" and the spot is remembered. The other choices are the corners of the main
+  screen.
+- It's its own window that repaints itself from the tracker about 30 times a second. So it keeps
+  moving while the main window is minimised or behind a game: 85 to 90 repaints in 3 s,
+  measured with the main window minimised.
+- It shows over games in windowed or borderless mode, not exclusive full screen.
+
+Turn it on with "Position window" in the top bar. Its settings are on the Tracking tab:
+corner, size, how solid it is, the centred distance, and the camera image.
+
 ## Update check
 
 [src/update.rs](src/update.rs) keeps the program itself current:

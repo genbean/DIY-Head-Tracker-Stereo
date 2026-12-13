@@ -164,6 +164,8 @@ fn side_panel(app: &mut App, ui: &mut egui::Ui, sh: &Shared) {
         ui.add(egui::Label::new(RichText::new(&sh.calibration_summary).color(col).size(12.5)).wrap());
     });
 
+    crate::posview_ui::settings_card(app, ui, 105.0);
+
     card(ui, "Time per frame", |ui| {
         let t = sh.timings;
         form(ui, "timing", SIDE_LABEL_W, |ui| {

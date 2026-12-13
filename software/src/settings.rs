@@ -148,6 +148,9 @@ pub struct Settings {
     /// Head movements → key presses and mouse movement, per game.
     pub keymouse: crate::keymouse::KeyMouseSettings,
 
+    /// The small always-on-top head position window.
+    pub posview: crate::posview::PosViewSettings,
+
     pub board: BoardSpec,
     /// Field of view and baseline assumed until the camera is calibrated.
     pub nominal_hfov_deg: f64,
@@ -188,6 +191,7 @@ impl Default for Settings {
             invert: [false; 6],
             recenter_binding: None,
             keymouse: Default::default(),
+            posview: Default::default(),
             board: BoardSpec::default(),
             nominal_hfov_deg: 70.0,
             nominal_baseline_mm: 64.0,

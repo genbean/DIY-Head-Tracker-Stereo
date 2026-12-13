@@ -413,6 +413,7 @@ pub fn help(ui: &mut egui::Ui) {
                 "Leave this program running and start your sim. Games with TrackIR or freetrack support connect by themselves (Settings > Game output shows which one).",
                 "Sit normally, look at the centre of the screen and press Recenter (or your recenter key).",
                 "Curves tab: set how far the view turns for a given head movement.",
+                "Drifted in your chair? Turn on \"Position window\" (top right): a small window on top of the game shows where your head is compared with the centre, so you can sit back into place instead of recentering.",
             ]
             .iter()
             .enumerate()

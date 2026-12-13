@@ -15,6 +15,7 @@ pub mod hotkey;
 pub mod keymouse;
 pub mod output;
 pub mod pipeline;
+pub mod posview;
 pub mod settings;
 pub mod source;
 pub mod update;

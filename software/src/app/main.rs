@@ -4,6 +4,7 @@
 mod calibration_ui;
 mod curves_ui;
 mod keys_ui;
+mod posview_ui;
 mod settings_ui;
 mod tracking_ui;
 mod ui_kit;
@@ -68,6 +69,8 @@ pub struct App {
     update_status: String,
     /// How this copy was installed (decides how to update).
     install: update::Install,
+    /// The always-on-top head position window.
+    posview: posview_ui::Handle,
 }
 
 /// Screenshot mode for docs and testing (env STEREO_HT_SHOTS=dir): shows each tab for a
@@ -81,6 +84,8 @@ struct ShotPlan {
     /// Calibration-only shots (STEREO_HT_SHOTS_CALIB): press Run calibration once 12 poses are in,
     /// so the shot shows the grade and live check.
     auto_calibrate: bool,
+    /// STEREO_HT_SHOTS_MINIMIZE: the main window was minimised after the shots.
+    minimized: bool,
 }
 
 impl ShotPlan {
@@ -99,7 +104,7 @@ impl ShotPlan {
                 (Tab::Help, 1.0, "help"),
             ]
         };
-        Some(ShotPlan { dir, steps, idx: 0, since: Instant::now(), requested: false, auto_calibrate: only_calib })
+        Some(ShotPlan { dir, steps, idx: 0, since: Instant::now(), requested: false, auto_calibrate: only_calib, minimized: false })
     }
 }
 
@@ -118,7 +123,6 @@ impl App {
         // no update banner in documentation screenshots
         let update_check = settings.update_check && shots.is_none();
         App {
-            handle,
             applied: settings.clone(),
             settings,
             dirty_since: None,
@@ -145,6 +149,8 @@ impl App {
             git_pull_rx: None,
             update_status: String::new(),
             install: update::Install::current(),
+            posview: posview_ui::new_state(handle.shared.clone()),
+            handle,
         }
     }
 
@@ -465,6 +471,11 @@ impl App {
                     self.send(Cmd::Recenter);
                 }
                 rc.on_hover_text("Look straight at the screen and hold still for about half a second");
+                let pv = &mut self.settings.posview.enabled;
+                ui.toggle_value(pv, RichText::new("Position window").size(14.0)).on_hover_text(
+                    "A small window on top of games showing where your head is compared with the centre \
+                     (settings on the Tracking tab)",
+                );
                 let (txt, col) = match &phase {
                     Phase::Starting => ("Starting camera...".to_string(), Color32::LIGHT_BLUE),
                     Phase::LoadingModels => ("Loading face models...".to_string(), Color32::LIGHT_BLUE),
@@ -500,8 +511,28 @@ impl App {
     fn run_shots(&mut self, ctx: &egui::Context) {
         let Some(plan) = &mut self.shots else { return };
         if plan.idx >= plan.steps.len() {
-            if plan.since.elapsed().as_secs_f64() > 1.0 {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            if plan.since.elapsed().as_secs_f64() > 1.0 && !plan.minimized {
+                if std::env::var("STEREO_HT_SHOTS_MINIMIZE").is_ok() && self.settings.posview.enabled {
+                    // check the head position window keeps going with the main window minimised
+                    plan.minimized = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    let (pv, dir, ctx) = (self.posview.clone(), plan.dir.clone(), ctx.clone());
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(1));
+                        let f0 = pv.lock().unwrap().frames;
+                        std::thread::sleep(Duration::from_secs(3));
+                        let f1 = pv.lock().unwrap().frames;
+                        log(format!("head position window: {} repaints in 3 s with the main window minimised", f1 - f0));
+                        log(format!("head position window as Windows sees it: {}", posview_ui::window_facts()));
+                        pv.lock().unwrap().shot = Some(dir.join("posview_minimized.png"));
+                        ctx.request_repaint_of(posview_ui::id());
+                        std::thread::sleep(Duration::from_secs(1));
+                        log("exit");
+                        std::process::exit(0);
+                    });
+                } else {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
             return;
         }
@@ -520,6 +551,9 @@ impl App {
         }
         if !plan.requested && plan.since.elapsed().as_secs_f64() > wait {
             plan.requested = true;
+            if name == "tracking" && self.settings.posview.enabled {
+                self.posview.lock().unwrap().shot = Some(plan.dir.join("posview.png"));
+            }
             let path = plan.dir.join(format!("{name}.png"));
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
                 let rgba: Vec<u8> = img.pixels().iter().flat_map(|c| c.to_array()).collect();
@@ -564,6 +598,7 @@ impl eframe::App for App {
             Tab::Settings => settings_ui::show(self, ui),
             Tab::Help => settings_ui::help(ui),
         });
+        posview_ui::show(self, &ui.ctx().clone());
         self.sync_settings();
         self.run_shots(ui.ctx());
         // keep graphs moving even if no frames arrive

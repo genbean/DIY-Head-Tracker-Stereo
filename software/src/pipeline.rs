@@ -187,6 +187,9 @@ pub struct Shared {
     pub swap_lr: Option<bool>,
     /// Key and mouse output to games.
     pub keys: crate::keymouse::runner::Status,
+    /// Where the head's centre was at Recenter, in the left lens image (full-resolution pixels),
+    /// and how many pixels 1 cm is at that distance. None until Recenter.
+    pub centre: Option<([f32; 2], f32)>,
 }
 
 impl Default for Shared {
@@ -216,6 +219,7 @@ impl Default for Shared {
             recenters: 0,
             swap_lr: None,
             keys: Default::default(),
+            centre: None,
         }
     }
 }
@@ -259,6 +263,14 @@ fn filter_dt(last_seq: Option<u64>, seq: u64, period_s: f64) -> f64 {
         _ => 1,
     };
     frames as f64 * period_s
+}
+
+/// The head's rotation centre at Recenter, seen in the left lens: its pixel position and how
+/// many pixels 1 cm of sideways movement is at that distance (for the head position window).
+fn centre_in_left(rig: &Rig, m: &HeadModel) -> Option<([f32; 2], f32)> {
+    let p = m.reference.apply(&m.pivot);
+    let (u, v) = rig.left.project(&p)?;
+    Some(([u as f32, v as f32], (rig.left.fx * 10.0 / p.z) as f32))
 }
 
 /// A calibration file can be used at this lens image size (same size, or the same aspect ratio scaled).
@@ -1007,7 +1019,9 @@ impl Worker {
         let have_model = self.model.is_some();
         let model_points = self.model.as_ref().map_or(0, |m| m.points.len());
         let (sent, uerr) = self.udp.as_ref().map_or((0, None), |u| (u.sent, u.last_error.clone()));
+        let centre = self.model.as_ref().and_then(|m| centre_in_left(&rig, m));
         let mut sh = self.sh();
+        sh.centre = centre;
         sh.overlay = overlay;
         sh.track.lost = lost;
         sh.track.have_model = have_model;

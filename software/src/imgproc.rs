@@ -81,6 +81,42 @@ pub fn crop_to_nchw(img: &GrayImage, rect: &RotatedRect, n: usize, scale: f32, o
     }
 }
 
+/// Stretch an n×n crop written by `crop_to_nchw` with values in 0..1 (3 identical planes) so
+/// the middle of the crop, where the face is, spans the full range: its 2nd and 98th
+/// percentiles go to 0.05 and 0.95. A face left dark by a bright room or a hood's shadow then
+/// reaches the landmark model with normal contrast. Never darkens contrast (gain ≥ 1).
+pub fn stretch_contrast(out: &mut [f32], n: usize) {
+    let plane = n * n;
+    let mut hist = [0u32; 256];
+    let (a, b) = (n / 5, n - n / 5);
+    for v in a..b {
+        for u in a..b {
+            hist[(out[v * n + u].clamp(0.0, 1.0) * 255.0) as usize] += 1;
+        }
+    }
+    let total: u32 = hist.iter().sum();
+    let pct = |p: f32| {
+        let want = (p * total as f32) as u32;
+        let mut acc = 0;
+        for (i, &h) in hist.iter().enumerate() {
+            acc += h;
+            if acc > want {
+                return i as f32 / 255.0;
+            }
+        }
+        1.0
+    };
+    let (lo, hi) = (pct(0.02), pct(0.98));
+    let gain = (0.9 / (hi - lo).max(1e-3)).max(1.0);
+    let off = 0.05 - lo * gain;
+    for x in &mut out[..plane] {
+        *x = (*x * gain + off).clamp(0.0, 1.0);
+    }
+    let (first, rest) = out.split_at_mut(plane);
+    rest[..plane].copy_from_slice(first);
+    rest[plane..2 * plane].copy_from_slice(first);
+}
+
 /// Simple RGB canvas for debug overlays.
 pub struct Canvas {
     pub width: u32,
@@ -146,4 +182,33 @@ pub fn load_gray(path: &std::path::Path, channel: Option<usize>) -> anyhow::Resu
         })
         .collect();
     Ok(GrayImage { width: w, height: h, data })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stretch_brings_a_dark_face_to_full_range_and_keeps_planes_equal() {
+        let n = 50;
+        // a dark, low-contrast crop: 0.10..0.30
+        let mut out = vec![0.0f32; 3 * n * n];
+        for i in 0..n * n {
+            let v = 0.10 + 0.20 * (i % n) as f32 / (n - 1) as f32;
+            out[i] = v;
+            out[n * n + i] = v;
+            out[2 * n * n + i] = v;
+        }
+        stretch_contrast(&mut out, n);
+        let p = &out[..n * n];
+        let (lo, hi) = (p.iter().copied().fold(1.0, f32::min), p.iter().copied().fold(0.0, f32::max));
+        assert!(lo < 0.1 && hi > 0.9, "{lo} {hi}");
+        assert_eq!(&out[..n * n], &out[n * n..2 * n * n]);
+        assert_eq!(&out[..n * n], &out[2 * n * n..]);
+        // a crop that already spans the range is left about as it was
+        let mut full: Vec<f32> = (0..3 * n * n).map(|i| ((i % (n * n)) * 7 % 50) as f32 / 49.0).collect();
+        let before = full.clone();
+        stretch_contrast(&mut full, n);
+        assert!(full.iter().zip(&before).all(|(a, b)| (a - b).abs() < 0.1));
+    }
 }

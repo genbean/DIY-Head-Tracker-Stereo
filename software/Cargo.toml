@@ -1,6 +1,6 @@
 [package]
 name = "stereo-headtracker"
-version = "0.2.1"
+version = "0.2.3"
 edition = "2021"
 description = "Marker-less stereo face tracker for flight sims, with built-in TrackIR / freetrack output"
 license = "MIT"
@@ -29,7 +29,9 @@ features = [
     "Win32_Media_MediaFoundation",
     "Win32_Media_DirectShow",
     "Win32_System_Threading",
+    "Win32_System_SystemInformation",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Diagnostics_Debug",
     "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Input_KeyboardAndMouse",

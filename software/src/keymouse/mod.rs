@@ -52,8 +52,11 @@ pub struct KeyRule {
     pub label: String,
     /// Index into the pose: 0..3 X, Y, Z; 3..6 yaw, pitch, roll.
     pub axis: usize,
-    /// True: fires when the value goes above `threshold`; false: below it.
+    /// True: fires when the value goes above the point; false: below it.
     pub above: bool,
+    /// How far from the centre the head must go, in the rule's direction ([`KeyRule::point`]).
+    /// Its sign is ignored: the direction gives it, so "left, 15 cm" can't fire at the centre
+    /// (saved as −15 or +15 alike).
     pub threshold: f64,
     /// The key is released only once the value is this far back toward the centre, so it doesn't
     /// flicker while the head hovers at the threshold.
@@ -61,6 +64,17 @@ pub struct KeyRule {
     /// Windows virtual-key code.
     pub key: u32,
     pub mode: KeyMode,
+}
+
+impl KeyRule {
+    /// The value the head must go past: the distance, on the rule's side of the centre.
+    pub fn point(&self) -> f64 {
+        if self.above {
+            self.threshold.abs()
+        } else {
+            -self.threshold.abs()
+        }
+    }
 }
 
 impl Default for KeyRule {
@@ -249,9 +263,10 @@ impl Engine {
         for (r, st) in p.rules.iter().zip(self.rules.iter_mut()) {
             let v = pose[r.axis.min(5)];
             let was = st.active;
+            let point = r.point();
             let past = |t: f64| if r.above { v > t } else { v < t };
-            let back = if r.above { r.threshold - r.margin.abs() } else { r.threshold + r.margin.abs() };
-            st.active = r.enabled && if was { past(back) } else { past(r.threshold) };
+            let back = if r.above { point - r.margin.abs() } else { point + r.margin.abs() };
+            st.active = r.enabled && if was { past(back) } else { past(point) };
             match r.mode {
                 KeyMode::Hold => {
                     st.pending = 0;
@@ -348,6 +363,27 @@ mod tests {
         let both = [0.0, -7.0, 0.0, 0.0, 0.0, -20.0];
         assert_eq!(keys(&e.update(&p, Some(&both), 0.05, false)), vec![(0x43, true)]);
         assert_eq!(e.rule_active(), vec![true, false, true]);
+    }
+
+    #[test]
+    fn a_rule_fires_only_on_its_own_side_whatever_the_sign_of_its_distance() {
+        // lean on X as a user set it up: "left, +15 cm" and "right, −15 cm" fired both ways at
+        // the centre (0 is below +15 and above −15)
+        let mut p = GameProfile::fps_preset("t");
+        for (r, (above, t)) in p.rules.iter_mut().zip([(false, 15.0), (true, -15.0)]) {
+            r.axis = 0;
+            r.above = above;
+            r.threshold = t;
+        }
+        let mut e = Engine::new();
+        let x = |x: f64| [x, 0.0, 0.0, 0.0, 0.0, 0.0];
+        e.update(&p, Some(&x(0.1)), 0.0, false);
+        assert_eq!(e.rule_active(), vec![false, false, false], "centre: neither");
+        e.update(&p, Some(&x(21.5)), 0.1, false);
+        assert_eq!(e.rule_active(), vec![false, true, false], "right");
+        e.update(&p, Some(&x(0.0)), 0.2, false);
+        e.update(&p, Some(&x(-31.2)), 0.3, false);
+        assert_eq!(e.rule_active(), vec![true, false, false], "left");
     }
 
     #[test]

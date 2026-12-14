@@ -3,19 +3,19 @@
 //! talks to it through `Cmd` messages and reads `Shared`. Tracking keeps running when the
 //! window is minimised.
 
-use crate::align::{lens_offset, LensOffset, Patch};
+use crate::align::{lens_offset, LensOffset};
 use crate::calib::guide::{self, assess, guidance, live_check, Assessment, Coverage, GuideKind, LiveBoard, LiveCheck, PoseTags};
 use crate::calib::{self, BoardSpec, Corners, DistModel, StereoCalibration};
 use crate::capture::{CameraControl, GrayImage};
-use crate::face::{regions, FaceTracker, Provider};
-use crate::filter::OneEuro;
+use crate::face::{FaceTracker, Provider};
+use crate::filter::{OneEuro, BLINK_FADE_S};
 use crate::game::{GameOutput, GameProtocol};
-use crate::geom::Pose;
 use crate::mapping::map_all;
 use crate::output::UdpOut;
-use crate::pose::{initial_pose, to_6dof, HeadModel, PoseSolver, ReferenceBuilder, Rig};
+use crate::pose::{to_6dof, HeadModel, Rig};
 use crate::settings::{self, log, Settings};
 use crate::source::{Source, SourceCmd, SourceStatus, StereoFrame};
+use crate::track::{HeadTracker, Lost, Outcome, RecenterEvent, TrackOptions};
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -86,6 +86,14 @@ pub struct TrackState {
     pub rms_px: f64,
     pub inliers: usize,
     pub model_points: usize,
+    /// Points the model has picked up while tracking (since Recenter).
+    pub grown: usize,
+    /// Why there is no pose (empty while tracking).
+    pub lost_reason: String,
+    /// The pose is held through a blink.
+    pub held: bool,
+    /// Tracking from one lens only (the other has lost the face).
+    pub one_lens: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -273,6 +281,18 @@ fn centre_in_left(rig: &Rig, m: &HeadModel) -> Option<([f32; 2], f32)> {
     Some(([u as f32, v as f32], (rig.left.fx * 10.0 / p.z) as f32))
 }
 
+/// Why tracking is lost, for the Tracking tab and the log, with the face models' scores when
+/// a lens has lost the face.
+fn describe_loss(l: &Lost, presence: [f32; 2]) -> String {
+    match l {
+        Lost::NoFace { left, right } => {
+            let score = |missing: bool, p: f32| if missing && p > 0.0 { format!(" (face score {p:.2})") } else { String::new() };
+            format!("{l}{}{}", score(*left, presence[0]), score(*right && !*left, presence[1]))
+        }
+        _ => l.to_string(),
+    }
+}
+
 /// A calibration file can be used at this lens image size (same size, or the same aspect ratio scaled).
 fn calibration_fits(c: &StereoCalibration, w: u32, h: u32) -> bool {
     (c.width, c.height) == (w, h) || (c.width as f64 / c.height as f64 - w as f64 / h as f64).abs() < 0.01
@@ -364,12 +384,8 @@ struct Worker {
     calib: Option<StereoCalibration>,
     rig: Option<Rig>,
     image_size: (u32, u32),
-    model: Option<HeadModel>,
-    builder: Option<ReferenceBuilder>,
-    last_pose: Option<Pose>,
-    lost_frames: usize,
-    /// consecutive frames with the face in both lenses
-    face_streak: usize,
+    /// Recenter, head model and pose solve.
+    core: HeadTracker,
     filters: [OneEuro; 6],
     last_out: [f64; 6],
     last_raw: [f64; 6],
@@ -379,7 +395,6 @@ struct Worker {
     game: Option<GameOutput>,
     /// (enabled, protocol) the game output was built for
     game_cfg: Option<(bool, GameProtocol)>,
-    solver: PoseSolver,
     hotkey_seen: u64,
     t0: Instant,
     // calibration capture
@@ -389,6 +404,8 @@ struct Worker {
     capture_size: (u32, u32),
     prev_corners: Option<(Corners, Corners)>,
     still_since: Option<Instant>,
+    /// Holds each instruction long enough to read.
+    guide_steady: guide::SteadyGuide,
     capture_now: bool,
     calib_rx: Option<Receiver<anyhow::Result<CalibOutcome>>>,
     fps_window: (Instant, u32),
@@ -429,11 +446,7 @@ impl Worker {
             calib: None,
             rig: None,
             image_size: (0, 0),
-            model: None,
-            builder: None,
-            last_pose: None,
-            lost_frames: 0,
-            face_streak: 0,
+            core: HeadTracker::default(),
             filters: Default::default(),
             last_out: [0.0; 6],
             last_raw: [0.0; 6],
@@ -441,7 +454,6 @@ impl Worker {
             udp: None,
             game: None,
             game_cfg: None,
-            solver: PoseSolver::default(),
             hotkey_seen: crate::hotkey::presses(),
             t0: Instant::now(),
             captures: Vec::new(),
@@ -449,6 +461,7 @@ impl Worker {
             capture_size: (0, 0),
             prev_corners: None,
             still_since: None,
+            guide_steady: Default::default(),
             capture_now: false,
             calib_rx: None,
             fps_window: (Instant::now(), 0),
@@ -552,7 +565,7 @@ impl Worker {
                 if restart {
                     self.start_source();
                 }
-                if remodel && self.model.is_some() {
+                if remodel && self.core.model().is_some() {
                     self.start_recenter();
                 }
             }
@@ -566,6 +579,7 @@ impl Worker {
                 self.mode = m;
                 self.prev_corners = None;
                 self.still_since = None;
+                self.guide_steady = Default::default();
                 let mut sh = self.sh();
                 sh.mode = m;
                 sh.calib.detected = [None, None];
@@ -711,7 +725,7 @@ impl Worker {
     }
 
     fn start_recenter(&mut self) {
-        self.builder = Some(ReferenceBuilder::new(regions::RIGID, self.settings.recenter_frames.max(5)));
+        self.core.start_recenter(self.settings.recenter_frames);
         self.sh().track.recenter_progress = Some(0.0);
         log("recenter started");
     }
@@ -806,9 +820,8 @@ impl Worker {
         let nominal_flag = c.nominal;
         self.calib = Some(c);
         // a new rig invalidates the face model
-        if self.model.is_some() {
-            self.model = None;
-            self.builder = None;
+        if self.core.model().is_some() {
+            self.core.drop_model();
         }
         let mut sh = self.sh();
         sh.calibration_summary = summary;
@@ -887,145 +900,107 @@ impl Worker {
             }
         };
         let tm = tracker.timing;
+        let presence = [tracker.presence[0], tracker.presence[1]];
         let mut overlay: [ViewOverlay; 2] = Default::default();
         for v in 0..2 {
             overlay[v].landmarks = res[v].as_ref().map(|r| r.points.iter().map(|p| [p[0], p[1]]).collect());
         }
 
         let rig = self.rig.clone().unwrap();
-        let mut refine_ms = 0.0;
-        let mut pose_ms = 0.0;
-        let mut solved: Option<(Pose, f64, usize, Vec<[bool; 2]>)> = None;
-
-        self.face_streak = if res[0].is_some() && res[1].is_some() { self.face_streak + 1 } else { 0 };
-        if let (Some(l), Some(r)) = (&res[0], &res[1]) {
-            // pixel observations for the rigid set
-            let t0 = Instant::now();
-            let idx = regions::RIGID;
-            let left: Vec<[f64; 2]> = idx.iter().map(|&i| [l.points[i][0] as f64, l.points[i][1] as f64]).collect();
-            let mut right: Vec<[f64; 2]> = idx.iter().map(|&i| [r.points[i][0] as f64, r.points[i][1] as f64]).collect();
-            if self.settings.patch_refine {
-                // pin the right-view point to the left one by patch alignment: far finer disparity
-                for (k, &i) in idx.iter().enumerate() {
-                    if !regions::PATCH_POINTS.contains(&i) {
-                        continue;
-                    }
-                    let p = Patch::new(&f.left, left[k][0] as f32, left[k][1] as f32, 7);
-                    if p.contrast < 4.0 {
-                        continue;
-                    }
-                    let a = p.align(&f.right, right[k][0] as f32, right[k][1] as f32, 15);
-                    let moved = ((a.x as f64 - right[k][0]).powi(2) + (a.y as f64 - right[k][1]).powi(2)).sqrt();
-                    if a.converged && a.zncc > 0.85 && moved < 4.0 {
-                        right[k] = [a.x as f64, a.y as f64];
-                    }
-                }
+        let dt = filter_dt(self.last_seq, f.seq, f.period_s);
+        self.last_seq = Some(f.seq);
+        let opts = TrackOptions::from_settings(&self.settings);
+        let step = self.core.step(&rig, &opts, [&f.left, &f.right], [res[0].as_ref(), res[1].as_ref()], dt);
+        if step.freeze_crops {
+            tracker.keep_crops();
+        }
+        if step.refind_face {
+            tracker.reset();
+        }
+        tracker.guide(&step.guides);
+        match &step.recenter {
+            Some(RecenterEvent::Done { points }) => {
+                log(format!("recentered: {points} model points"));
+                self.filters.iter_mut().for_each(OneEuro::reset);
+                self.sh().recenters += 1;
             }
-            refine_ms = t0.elapsed().as_secs_f64() * 1e3;
-
-            let mut finished = None;
-            // wait for the landmark crop to settle after the face is found before averaging
-            let settled = self.face_streak > 5;
-            if let Some(b) = self.builder.as_mut().filter(|_| settled) {
-                b.add(&rig, &left, &right);
-                finished = if b.is_done() { Some(b.finish(self.settings.pivot_depth_mm)) } else { None };
-                let prog = b.progress();
-                self.shared.lock().unwrap().track.recenter_progress = Some(prog);
-            }
-            if self.builder.is_some() {
-                if let Some(result) = finished {
-                    match result {
-                        Some(m) => {
-                            log(format!("recentered: {} model points", m.points.len()));
-                            self.last_pose = Some(m.reference);
-                            self.model = Some(m);
-                            self.filters.iter_mut().for_each(OneEuro::reset);
-                            self.sh().recenters += 1;
-                        }
-                        None => log("recenter failed: too few points triangulated (check calibration / swap L-R)"),
-                    }
-                    self.builder = None;
-                    self.sh().track.recenter_progress = None;
-                }
-            } else if self.model.is_none() && self.settings.auto_recenter {
-                self.start_recenter();
-            }
-
-            if let Some(m) = &self.model {
-                let t1 = Instant::now();
-                let pick = |pts: &[[f64; 2]]| -> Vec<Option<[f64; 2]>> {
-                    m.indices.iter().map(|i| idx.iter().position(|j| j == i).map(|k| pts[k])).collect()
-                };
-                let (ol, or) = (pick(&left), pick(&right));
-                let init = match self.last_pose {
-                    Some(p) if self.lost_frames < 10 => Some(p),
-                    _ => initial_pose(&rig, m, &ol, &or),
-                };
-                if let Some(init) = init {
-                    if let Some(sol) = self.solver.solve(&rig, m, [&ol, &or], &init) {
-                        if sol.rms_px < 8.0 {
-                            for v in 0..2 {
-                                overlay[v].used = m
-                                    .indices
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(k, &i)| {
-                                        let p = if v == 0 { l.points[i] } else { r.points[i] };
-                                        ([p[0], p[1]], sol.outlier[k][v])
-                                    })
-                                    .collect();
-                            }
-                            solved = Some((sol.pose, sol.rms_px, sol.inliers, sol.outlier));
-                        }
-                    }
-                }
-                pose_ms = t1.elapsed().as_secs_f64() * 1e3;
-            }
-        } else if self.builder.is_some() {
-            // face lost during recenter: keep waiting
+            Some(RecenterEvent::Failed) => log("recenter failed: too few points triangulated (check calibration / swap L-R)"),
+            None => {}
+        }
+        for v in 0..2 {
+            overlay[v].used = step.used[v].clone();
         }
 
         // output
-        let dt = filter_dt(self.last_seq, f.seq, f.period_s);
-        self.last_seq = Some(f.seq);
         let mut raw = None;
-        if let (Some((pose, rms, inl, _)), Some(m)) = (&solved, &self.model) {
-            self.last_pose = Some(*pose);
-            self.lost_frames = 0;
-            let d = to_6dof(pose, m);
-            let mut out = [0.0; 6];
-            for a in 0..6 {
-                let p = if a < 3 { &self.settings.filter_pos } else { &self.settings.filter_rot };
-                let y = if self.settings.filter_enabled { self.filters[a].filter(d[a], dt, p) } else { d[a] };
-                out[a] = if self.settings.invert[a] { -y } else { y };
+        let mut held = false;
+        let mut one_lens = false;
+        let mut lost_reason = String::new();
+        match (&step.outcome, self.core.model()) {
+            (Outcome::Tracked(sol), Some(m)) => {
+                let d = to_6dof(&sol.pose, m);
+                let mut out = [0.0; 6];
+                for a in 0..6 {
+                    let p = if a < 3 { &self.settings.filter_pos } else { &self.settings.filter_rot };
+                    let y = if self.settings.filter_enabled { self.filters[a].filter(d[a], dt, p) } else { d[a] };
+                    out[a] = if self.settings.invert[a] { -y } else { y };
+                }
+                self.last_out = out;
+                self.last_raw = d;
+                raw = Some(d);
+                one_lens = !(sol.views[0] && sol.views[1]);
+                let mut sh = self.sh();
+                sh.track.rms_px = sol.rms_px;
+                sh.track.inliers = sol.inliers;
             }
-            self.last_out = out;
-            self.last_raw = d;
-            raw = Some(d);
-            let mut sh = self.sh();
-            sh.track.rms_px = *rms;
-            sh.track.inliers = *inl;
-        } else {
-            self.lost_frames += 1;
+            // a blink: the view carries on the way it was going (without the filter, it holds)
+            (Outcome::Held, _) => {
+                held = true;
+                if self.settings.filter_enabled {
+                    for a in 0..6 {
+                        if let Some(y) = self.filters[a].coast(dt, BLINK_FADE_S) {
+                            self.last_out[a] = if self.settings.invert[a] { -y } else { y };
+                        }
+                    }
+                }
+            }
+            (Outcome::Lost(l), _) => lost_reason = describe_loss(l, presence),
+            (Outcome::Tracked(_), None) => {}
+        }
+        let was_lost = self.sh().track.lost;
+        let lost = raw.is_none() && !held;
+        if lost && !was_lost && self.core.model().is_some() {
+            let p = self.last_raw;
+            log(format!(
+                "tracking lost: {lost_reason} (last yaw {:+.0} pitch {:+.0} roll {:+.0} deg, z {:+.1} cm)",
+                p[3], p[4], p[5], p[2]
+            ));
         }
         let out = self.last_out;
-        self.key_output(raw.is_some().then_some(out));
+        self.key_output((!lost).then_some(out));
         let mapped = self.send_outputs();
         let game = self.game.as_ref().and_then(|g| g.game().cloned());
         let latency = f.arrived.elapsed().as_secs_f64() * 1e3;
 
         let t = self.t0.elapsed().as_secs_f64();
-        let lost = raw.is_none();
-        let have_model = self.model.is_some();
-        let model_points = self.model.as_ref().map_or(0, |m| m.points.len());
+        let model = self.core.model();
+        let have_model = model.is_some();
+        let model_points = model.map_or(0, |m| m.points.len());
+        let centre = model.and_then(|m| centre_in_left(&rig, m));
+        let progress = self.core.recenter_progress();
+        let grown = self.core.grown;
         let (sent, uerr) = self.udp.as_ref().map_or((0, None), |u| (u.sent, u.last_error.clone()));
-        let centre = self.model.as_ref().and_then(|m| centre_in_left(&rig, m));
         let mut sh = self.sh();
         sh.centre = centre;
         sh.overlay = overlay;
         sh.track.lost = lost;
+        sh.track.held = held;
+        sh.track.one_lens = one_lens;
+        sh.track.lost_reason = lost_reason;
         sh.track.have_model = have_model;
         sh.track.model_points = model_points;
+        sh.track.grown = grown;
+        sh.track.recenter_progress = progress;
         if let Some(d) = raw {
             sh.raw = d;
         }
@@ -1038,8 +1013,8 @@ impl Worker {
         }
         sh.timings.detect = ema(sh.timings.detect, tm.detect_ms);
         sh.timings.landmarks = ema(sh.timings.landmarks, tm.landmark_ms);
-        sh.timings.refine = ema(sh.timings.refine, refine_ms);
-        sh.timings.pose = ema(sh.timings.pose, pose_ms);
+        sh.timings.refine = ema(sh.timings.refine, step.refine_ms);
+        sh.timings.pose = ema(sh.timings.pose, step.pose_ms);
         sh.timings.latency = ema(sh.timings.latency, latency);
         sh.udp_sent = sent;
         sh.udp_error = uerr;
@@ -1141,7 +1116,9 @@ impl Worker {
         };
         let n = self.captures.len();
         let targets = Coverage::of(&self.capture_tags);
-        let mut sh = self.sh();
+        let now = self.t0.elapsed().as_secs_f64();
+        let shared = self.shared.clone();
+        let mut sh = shared.lock().unwrap();
         if captured {
             let c = &self.captures[n - 1].0;
             let ids = [0, spec.cols - 1, spec.corner_count() - 1, (spec.rows - 1) * spec.cols];
@@ -1152,6 +1129,7 @@ impl Worker {
         let just = sh.calib.last_capture.is_some_and(|t| t.elapsed().as_secs_f64() < 1.5);
         let live = LiveBoard { seen: [dl.is_some(), dr.is_some()], tags: live_tags, still, novel: novel_now, just_captured: just };
         let (kind, text) = guidance(&live, n, sh.calib.auto, &targets);
+        let (kind, text) = self.guide_steady.update(now, kind, text);
         sh.calib.guide_kind = Some(kind);
         sh.calib.guide = text;
         sh.calib.targets = targets;
@@ -1273,7 +1251,7 @@ impl Worker {
                 log(format!("saved {}", settings::calibration_path().display()));
                 self.calib_file = Some(o.calib);
                 self.calib = None;
-                self.model = None;
+                self.core.drop_model();
                 let mut sh = self.sh();
                 sh.calib.saved = true;
                 sh.calib.message =
@@ -1288,8 +1266,16 @@ impl Worker {
 mod tests {
     use super::*;
     use crate::filter::OneEuroParams;
-    use crate::geom::Intrinsics;
+    use crate::geom::{Intrinsics, Pose};
     use nalgebra::{Rotation3, Vector3};
+
+    #[test]
+    fn loss_message_names_the_lens_and_its_face_score() {
+        let one = describe_loss(&Lost::NoFace { left: false, right: true }, [0.98, 0.07]);
+        assert_eq!(one, "no face in the right lens (face score 0.07)");
+        assert_eq!(describe_loss(&Lost::NoFace { left: true, right: true }, [0.0, 0.0]), "no face in either lens");
+        assert_eq!(describe_loss(&Lost::PoorFit { rms_px: 9.04, limit_px: 8.0 }, [1.0, 1.0]), "fit too poor (9.0 px, limit 8.0 px)");
+    }
 
     #[test]
     fn lens_order_is_decided_only_when_clear() {

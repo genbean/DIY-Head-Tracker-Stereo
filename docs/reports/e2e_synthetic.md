@@ -30,12 +30,12 @@ Wizard's live check on the board: uncalibrated guess rays meet within 2.19 mm, s
 
 A face 65 cm away (MediaPipe sample portrait given 3D relief from the landmark model's own depth estimate, rendered with a z-buffer), turning about a point 95 mm behind it: yaw ±15°, pitch ±6°, at 30 fps. Recenter happens automatically during the first 1.5 s (still).
 
-- Frames recorded: 509 (lost or not yet recentered: 35); model points after Recenter: 29
-- **Yaw error** vs truth (raw, unfiltered): RMS 0.73°, max 2.15°
-- **Pitch error**: RMS 0.93°, max 2.37°
-- Yaw sign correct on 193 of 193 frames with |yaw| > 5°
-- Still segment (76 frames) std dev, raw → filtered: yaw 0.116° → 0.057°, pitch 0.125° → 0.064°, roll 0.038° → 0.025°, Z 0.31 → 0.10 mm
-- UDP packets received: 509 (0 not 48 bytes)
-- Time per frame: decode 0.08 ms (PNG load), landmarks 11.17 ms, patch refine 0.25 ms, pose 0.06 ms, arrival → UDP 12.07 ms
+- Frames recorded: 513 (lost or not yet recentered: 35); model points after Recenter: 29
+- **Yaw error** vs truth (raw, unfiltered): RMS 0.73°, max 2.22°
+- **Pitch error**: RMS 1.02°, max 2.60°
+- Yaw sign correct on 196 of 196 frames with |yaw| > 5°
+- Still segment (76 frames) std dev, raw → filtered: yaw 0.124° → 0.034°, pitch 0.118° → 0.067°, roll 0.045° → 0.022°, Z 0.44 → 0.24 mm
+- UDP packets received: 513 (0 not 48 bytes)
+- Time per frame: decode 0.09 ms (PNG load), landmarks 5.31 ms, patch refine 0.16 ms, pose 0.05 ms, arrival → UDP 6.14 ms
 
 The face is a photo with painted-on lighting and modelled depth, so this checks geometry, signs, calibration and plumbing. It does not show how the landmark model behaves on a real face under 850 nm IR. That needs the camera.
